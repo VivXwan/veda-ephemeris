@@ -6,9 +6,7 @@ pubspec.lock
 .flutter-plugins-dependencies
 
 # Source data for the build tools (JPL, CDS, IERS downloads): not committed.
-.ephe-src/
+.ephe-src
 
-# The full-range pack set (178 MB) is built, not committed.
-packs/
 
 .DS_Store

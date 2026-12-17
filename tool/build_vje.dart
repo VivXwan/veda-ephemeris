@@ -52,14 +52,26 @@ void main(List<String> args) {
   final de442 = SpkFile.open('.ephe-src/jpl/de442.bsp');
   SpkFile? de441;
   final d442 = de442.find(Naif.sun, Naif.ssb).single;
+  bool inside442(int i) => epoch + i * packDays >= d442.startJd && epoch + (i + 1) * packDays <= d442.endJd;
+  var first442 = 0, last442 = 0;
+  while (inside442(first442 - 1)) {
+    first442--;
+  }
+  while (inside442(last442 + 1)) {
+    last442++;
+  }
   for (var i = first; i <= last; i++) {
     final a = epoch + i * packDays, b = a + packDays;
-    final use442 = a >= d442.startJd && b <= d442.endJd;
+    final use442 = inside442(i);
     final src = use442 ? de442 : (de441 ??= SpkFile.open('.ephe-src/jpl/de441.bsp'));
+    // The outermost DE442 packs blend from/to DE441 so the two JPL solutions
+    // join without a jump (they differ by up to ~30,000 km for Uranus).
+    final edge = i == first442 ? 1 : (i == last442 ? -1 : 0);
     final sw = Stopwatch()..start();
-    final bytes = buildPack(src, use442 ? 442 : 441, a, b);
+    final bytes = buildPack(src, use442 ? 442 : 441, a, b,
+        blendFrom: edge == 0 ? null : (de441 ??= SpkFile.open('.ephe-src/jpl/de441.bsp')), blendRising: edge == 1);
     final f = File('${out.path}/${packName(i)}')..writeAsBytesSync(bytes);
-    stdout.writeln('${packName(i)}: JD $a..$b DE${use442 ? 442 : 441} '
+    stdout.writeln('${packName(i)}: JD $a..$b DE${use442 ? 442 : 441}${edge == 0 ? '' : ' (blended with DE441)'} '
         '${(bytes.length / 1024).toStringAsFixed(0)} KB in ${sw.elapsedMilliseconds} ms -> ${f.path}');
   }
 }
@@ -80,12 +92,26 @@ List<double> Function(double) _fn(SpkFile src, int body) {
 double emratOf(SpkFile src, double jd) =>
     norm(src.stateOf(Naif.moon, Naif.emb, jd).pos) / norm(src.stateOf(Naif.earth, Naif.emb, jd).pos);
 
-Uint8List buildPack(SpkFile src, int source, double a, double b) {
+/// Builds one pack from [src] over [a, b). With [blendFrom], positions move
+/// smoothly from [blendFrom] to [src] across the pack ([blendRising]) or
+/// from [src] to [blendFrom] (otherwise), with a smoothstep weight so both
+/// position and velocity are continuous at the ends.
+Uint8List buildPack(SpkFile src, int source, double a, double b, {SpkFile? blendFrom, bool blendRising = true}) {
   const stride = 16;
   final tables = <(int, int, double, double, int, List<int>, List<int>)>[];
   for (final (body, days, baseN, tol) in _bodies) {
     final q = 0.6 * tol / math.sqrt(baseN + 1);
-    final fn = _fn(src, body);
+    final main = _fn(src, body);
+    final other = blendFrom == null ? null : _fn(blendFrom, body);
+    List<double> fn(double t) {
+      final m = main(t);
+      if (other == null) return m;
+      final x = ((t - a) / (b - a)).clamp(0.0, 1.0);
+      final s = x * x * (3 - 2 * x);
+      final w = blendRising ? s : 1 - s; // weight of [src]
+      final o = other(t);
+      return [for (var k = 0; k < 3; k++) w * m[k] + (1 - w) * o[k]];
+    }
     final count = ((b - a) / days).round();
     final data = <int>[], index = <int>[];
     for (var g = 0; g < count; g++) {
@@ -121,7 +147,8 @@ Uint8List buildPack(SpkFile src, int source, double a, double b) {
     ..setFloat64(8, a, Endian.little)
     ..setFloat64(16, b, Endian.little)
     ..setFloat64(24, emratOf(src, (a + b) / 2), Endian.little)
-    ..setUint16(32, source, Endian.little);
+    ..setUint16(32, source, Endian.little)
+    ..setUint16(34, blendFrom == null ? 0 : 1, Endian.little); // 1: blended with DE441 at the outer edge
   header.add(h.buffer.asUint8List());
   final dirSize = 36 * tables.length;
   var offset = 36 + dirSize;

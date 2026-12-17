@@ -1,10 +1,14 @@
 # Veda Ephemeris
 
 A pure-Dart astronomical ephemeris for astrology software: planetary, lunar and stellar positions,
-houses, sidereal time, rise/set, ΔT and sidereal (ayanamsa) modes, from **13,139 BCE to AD 17,139**.
+houses, sidereal time, rise/set, ΔT and sidereal (ayanamsa) modes, from **13,141 BCE to AD 17,139**
+(exactly JD −3,078,055.0 to 7,981,145.0 TDB: 29 September 13,141 BCE, Julian calendar, to 14 July
+17,139, Gregorian calendar).
 
 - **Data:** NASA JPL's DE442 (1550–2650) and DE441 (outside) planetary and lunar ephemerides,
-  re-fitted into compact Chebyshev "packs" (~600 KB per century, accurate to 0.0005″).
+  re-fitted into compact Chebyshev "packs" (~600 KB per century, accurate to 0.0005″). The
+  complete set (300 packs, 178 MB) is in [`packs/`](packs/); a 3.6 MB modern subset is in
+  [`assets/vje/`](assets/vje/) for apps to bundle.
 - **Models:** IAU 2000A/B nutation, Vondrák 2011 long-term precession, IAU 2006 sidereal time,
   aberration and light deflection, all ported from ERFA (the BSD-licensed edition of IAU SOFA).
 - **No dependencies, no native code:** runs anywhere Dart runs (Flutter on Android, iOS, macOS,
@@ -210,17 +214,28 @@ ayanamsa. This is used, for example, by the Jagannatha ayanamsa.
 
 ## Data packs
 
-`assets/vje/` holds six packs covering **1798–2403** (3.6 MB). The complete set is 300 packs
-(178 MB) covering 13,139 BCE – AD 17,139. It is built by the tool below and not committed; its
-manifest, with each file's range, source and SHA-256, is in
-[assets/full_range_manifest.json](assets/full_range_manifest.json). Load any subset: a
-`VjeStore` picks the pack that covers each moment and throws a clear error outside them.
+| Folder | Packs | Span | Size | Meant for |
+|---|---|---|---|---|
+| [`packs/`](packs/) | all 300 | 13,141 BCE – AD 17,139 | 178 MB | the complete ephemeris; servers; download-on-demand sources |
+
+The set starts and ends about 60 years inside DE441's own limits (13,200 BCE – AD 17,191) so that
+every pack is a whole 36,864 days. Packs from 1697 to 2504 come from DE442; the two packs either
+side (1596–1697, 2504–2605) blend smoothly between DE441 and DE442, so the two JPL solutions join
+without a jump (they differ by up to ~30,000 km for Uranus there); all others come from DE441.
+| [`assets/vje/`](assets/vje/) | 6 (copies of `packs/vje_m002` … `vje_p003`) | 1798–2403 | 3.6 MB | bundling inside an app |
+
+[`packs/manifest.json`](packs/manifest.json) lists every pack's range, JPL source and SHA-256
+(`test/full_range_test.dart` checks them). Load any subset: a `VjeStore` picks the pack that
+covers each moment and throws a clear error outside them. A typical app bundles
+`assets/vje/` and downloads further packs from `packs/` (by manifest) when a user asks for an
+earlier or later date.
 
 ### Pack layout
 
 Pack *i* covers TDB JD `[2451545 + 36864·i, 2451545 + 36864·(i+1))`, about 101 years. That is a
 multiple of every body's segment length, so segments never straddle packs. Packs that lie wholly
-inside DE442's span come from DE442; all others come from DE441.
+inside DE442's span come from DE442 (the outermost two blended with DE441, see above); all others
+come from DE441.
 
 ### Format (`.vje`, little-endian)
 
@@ -257,6 +272,7 @@ cd ../..
 # 2. Packs: bundled 1798–2403, or all 300 (≈ 3–5 minutes compiled)
 dart run tool/build_vje.dart assets/vje -2 3
 dart compile exe tool/build_vje.dart -o /tmp/build_vje && /tmp/build_vje packs -150 149
+# (then regenerate packs/manifest.json: see tool/make_manifest.py)
 
 # 3. ERFA tables (from a checkout of github.com/liberfa/erfa)
 git clone --depth 1 https://github.com/liberfa/erfa .ephe-src/erfa
@@ -334,7 +350,7 @@ To refresh the observed part, re-run `tool/gen_deltat.py` with a new IERS `final
 | `lib/src/vj/deltat.dart`, `deltat_tables.dart` | ΔT model and data (generated) |
 | `assets/vje/` | Bundled packs, 1798–2403 |
 | `assets/stars/stars.csv` | 3,644 stars (Bayer/Flamsteed/IAU names) |
-| `assets/full_range_manifest.json` | Manifest of the 300-pack set |
+| `packs/` | The complete set: 300 packs and `manifest.json` (range, source, SHA-256 of each) |
 | `tool/` | `spk.dart` (JPL SPK/DAF reader), `fit.dart`, `build_vje.dart`, and the table generators |
 | `third_party/` | Licence notices of ERFA (BSD-3) and Skyfield (MIT) |
 | `docs/` | `DATA_SOURCES.md` (every input and its terms), `VALIDATION.md` (all checks and differences) |
@@ -350,6 +366,8 @@ flutter analyze
 
 - `test/erfa_test.dart`: the ports against ERFA's published test values.
 - `test/vje_test.dart`: the bundled packs cover 1798–2403 without gaps.
+- `test/full_range_test.dart`: the 300 packs match the manifest, cover 13,141 BCE – AD 17,139
+  without gaps, and agree at every pack boundary.
 - `test/vj_deltat_test.dart`: ΔT anchors and smooth joins.
 - `test/reference_test.dart`: the reference chart, golden values, every house system, errors.
 - `test/tool/vje_test.dart`: rebuilds a pack and checks it against DE442 (runs only when
@@ -366,7 +384,6 @@ with the app this was written for, because they need Swiss Ephemeris itself.
   Chiron), fictitious bodies, lunar apsides (Lilith) or planetary nodes.
 - Outside 1600–2100 the real uncertainty of ΔT (minutes in antiquity, hours by 3000 BCE)
   dominates. Planet positions stay good; the Lagna, houses and Moon timing do not.
-- The full range needs the 300-pack set, which is not in git.
 - Each difference from Swiss Ephemeris (JPL version, the mean-node theory, far-era obliquity and
   sidereal time, ΔT model, a few ayanamsa constants, refraction above 5°, the topocentric Moon) is
   measured and explained in [docs/VALIDATION.md](docs/VALIDATION.md).

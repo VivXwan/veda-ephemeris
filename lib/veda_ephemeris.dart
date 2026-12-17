@@ -1,5 +1,5 @@
 /// Veda Ephemeris: a pure-Dart astronomical ephemeris built from JPL
-/// DE442/DE441 and IAU/IERS models (via ERFA), covering 13,139 BCE – AD
+/// DE442/DE441 and IAU/IERS models (via ERFA), covering 13,141 BCE – AD
 /// 17,139 with downloadable data packs.
 library;
 

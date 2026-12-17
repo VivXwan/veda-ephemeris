@@ -4,7 +4,8 @@
 ///
 /// Layout (little-endian):
 ///   "VJE1", u16 version (1), u16 body count, f64 start JD, f64 end JD (TDB),
-///   f64 EMRAT (Earth/Moon mass ratio), u16 source (e.g. 442), u16 reserved;
+///   f64 EMRAT (Earth/Moon mass ratio), u16 source (e.g. 442), u16 flags
+///   (1: blended with DE441 towards the pack's outer edge);
 ///   per body: u16 body, u16 index stride, f64 segment days, f64 quantum km,
 ///   u32 segment count, u32 index offset, u32 data offset, u32 data length;
 ///   index: u32 offsets (relative to the body's data) of every stride-th

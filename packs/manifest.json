@@ -1468,9 +1468,9 @@
    "endJd": 2340953.0,
    "fromYear": 1596.3,
    "toYear": 1697.2,
-   "source": "DE442",
-   "bytes": 621065,
-   "sha256": "2430d3e5fce2c492b12b63e54aab9bd601202dd6d964f132557369d5b0624ce5"
+   "source": "DE442 blended with DE441",
+   "bytes": 621071,
+   "sha256": "fd6ffec29d9d4a81a825d58e4d6ec54acba0fcee74de828956360e5e8e4855a2"
   },
   {
    "file": "vje_m003.vje",
@@ -1558,9 +1558,9 @@
    "endJd": 2672729.0,
    "fromYear": 2504.6,
    "toYear": 2605.6,
-   "source": "DE442",
-   "bytes": 620313,
-   "sha256": "133a3dd288353266a864feea715bd7f9a4d9ea0e565def68f776ae323b6dff20"
+   "source": "DE442 blended with DE441",
+   "bytes": 620320,
+   "sha256": "bbcb0f176777a68e019616c9e5c32f276def680518c2c7a9369d86c4738dd948"
   },
   {
    "file": "vje_p006.vje",
