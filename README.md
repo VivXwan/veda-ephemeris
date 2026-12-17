@@ -407,7 +407,6 @@ Third-party parts keep their own terms, all compatible with Apache-2.0 (details 
 - JPL ephemerides: public domain.
 - IERS, CDS/VizieR and IAU data: free use with acknowledgement.
 
-
 ---
 
 ## Acknowledgements
