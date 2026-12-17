@@ -1,0 +1,395 @@
+# Veda Ephemeris
+
+A pure-Dart astronomical ephemeris for astrology software: planetary, lunar and stellar positions,
+houses, sidereal time, rise/set, ΔT and sidereal (ayanamsa) modes, from **13,139 BCE to AD 17,139**.
+
+- **Data:** NASA JPL's DE442 (1550–2650) and DE441 (outside) planetary and lunar ephemerides,
+  re-fitted into compact Chebyshev "packs" (~600 KB per century, accurate to 0.0005″).
+- **Models:** IAU 2000A/B nutation, Vondrák 2011 long-term precession, IAU 2006 sidereal time,
+  aberration and light deflection, all ported from ERFA (the BSD-licensed edition of IAU SOFA).
+- **No dependencies, no native code:** runs anywhere Dart runs (Flutter on Android, iOS, macOS,
+  Windows, Linux; servers; CLI). Pure functions over bytes; it never touches the file system itself.
+- **Swiss-Ephemeris-style API:** its calls and flags follow the familiar `swe_calc` /
+  `swe_houses` / `swe_rise_trans` shape, so astrology code written for that API maps one to one.
+  It contains no Swiss Ephemeris code or data. How that API treats its flags was matched
+  black-box, by comparing outputs.
+
+Status: complete and validated (see [docs/VALIDATION.md](docs/VALIDATION.md)); version 0.1.0;
+private; licence not yet chosen (see [Licensing](#licensing)).
+
+---
+
+## Contents
+
+1. [Accuracy at a glance](#accuracy-at-a-glance)
+2. [Quick start](#quick-start)
+3. [API](#api)
+4. [Sidereal modes (ayanamsas)](#sidereal-modes-ayanamsas)
+5. [Data packs](#data-packs)
+6. [Rebuilding everything from the sources](#rebuilding-everything-from-the-sources)
+7. [How it works](#how-it-works)
+8. [Repository layout](#repository-layout)
+9. [Testing](#testing)
+10. [Limitations and known differences](#limitations-and-known-differences)
+11. [Licensing](#licensing)
+12. [Acknowledgements](#acknowledgements)
+
+---
+
+## Accuracy at a glance
+
+| Check | Result |
+|---|---|
+| Packs vs JPL DE442/DE441 (geocentric directions, every segment) | ≤ 0.0005″ (typically 0.0002–0.0004″) |
+| Reference chart (4 Apr 1970, Machilipatnam, True Lahiri) | ayanamsa, Lagna, sidereal time, sunrise, sunset exact to the published precision |
+| vs Swiss Ephemeris 2.10.03, Sun–Saturn, 1950–2050, every flag set | 0.002–0.007″ (Jupiter 0.017″: newer JPL data here) |
+| Fixed stars vs SE (both on Hipparcos 2007) | 0.0016″ |
+| All eight house systems and ARMC vs SE | 0.005″ |
+| Sunrise/sunset/transit vs SE | 0.004–0.05 s |
+| 540 random whole charts (1850–2050) vs an SE-based run | Lagna 0.0035″, Moon 0.014″, planets < 0.01″ |
+| Speed | ~20–60 µs per position with speeds (JIT, Apple M-series) |
+
+Details and every measured difference, with its cause: [docs/VALIDATION.md](docs/VALIDATION.md).
+
+---
+
+## Quick start
+
+Add the package (path or private git dependency):
+
+```yaml
+dependencies:
+  veda_ephemeris:
+    git: <your private repo URL>
+```
+
+Load the packs and the star catalogue, then calculate. The library takes **bytes**, so the app
+decides where they come from (Flutter asset bundle, downloaded files, …):
+
+```dart
+import 'dart:io';
+import 'package:veda_ephemeris/veda_ephemeris.dart';
+
+final eph = VjEphemeris.fromBytes(
+  packs: Directory('assets/vje').listSync().whereType<File>()
+      .where((f) => f.path.endsWith('.vje'))
+      .map((f) => f.readAsBytesSync()),
+  starsCsv: File('assets/stars/stars.csv').readAsStringSync(),
+);
+
+// 4 April 1970, 17:50:40 IST = 12:20:40 UT.
+final ut = eph.julday(1970, 4, 4, 12 + 20 / 60 + 40 / 3600);
+final et = ut + eph.deltaT(ut); // Terrestrial Time for positions
+
+const flags = SeFlag.swieph | SeFlag.speed;      // apparent positions with speeds
+final moon = eph.calc(et, 1, flags);              // 1 = Moon
+print('Moon ${moon.longitude}° (${moon.longitudeSpeed}°/day)');
+```
+
+In Flutter, load from the asset bundle:
+
+```dart
+final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+final packs = [
+  for (final p in manifest.listAssets().where((a) => a.startsWith('assets/vje/')))
+    (await rootBundle.load(p)).buffer.asUint8List(),
+];
+final eph = VjEphemeris.fromBytes(
+    packs: packs, starsCsv: await rootBundle.loadString('assets/stars/stars.csv'));
+```
+
+(List `assets/vje/` and `assets/stars/` under `flutter: assets:` in the app's pubspec, or copy the
+files into the app.)
+
+### Sidereal (Vedic) positions
+
+```dart
+eph.setSidMode(SeConst.sidmLahiri);                       // traditional Lahiri
+final sun = eph.calc(et, 0, SeFlag.swieph | SeFlag.truePos | SeFlag.sidereal);
+
+// "True Lahiri / Chitrapaksha": Lahiri shifted so that Spica sits at exactly 180°.
+final spica = eph.fixstar(',alVir', et, SeFlag.swieph | SeFlag.truePos | SeFlag.sidereal);
+final corr = spica.longitude - 180;
+final ayanamsa = eph.getAyanamsa(et) + corr;              // 23°25′34.50″ here
+final sunTrueLahiri = sun.longitude - corr;
+```
+
+### Houses, Lagna and sidereal time
+
+```dart
+final h = eph.houses(ut, 16.1667, 81.1333, 'P');    // UT, latitude, east longitude, Placidus
+final lagnaSidereal = (h.ascmc[0] - ayanamsa) % 360;
+final siderealTimeHours = h.ascmc[2] / 15;           // ARMC / 15
+```
+
+### Sunrise
+
+```dart
+const geo = (lon: 81.1333, lat: 16.1667, alt: 0.0);
+const rsmi = SeConst.bitDiscCenter | SeConst.bitNoRefraction | SeConst.calcRise;
+final rise = eph.riseTrans(ut, SeConst.sunBody, SeFlag.swieph | SeFlag.truePos, rsmi, geo); // JD UT
+```
+
+---
+
+## API
+
+Everything is exported from `package:veda_ephemeris/veda_ephemeris.dart`.
+
+### `VjEphemeris` (implements `Ephemeris`)
+
+| Method | Does |
+|---|---|
+| `julday(y, m, d, hour, {gregorian})` / `revjul(jd, {gregorian})` | Calendar ⇄ Julian day (proleptic Gregorian or Julian; astronomical year numbering, 1 BCE = 0) |
+| `deltaT(jdUt)` | ΔT = TT − UT in days (see [ΔT](#δt)) |
+| `calc(jdEt, body, flags)` | Position: `values` = [lon/RA, lat/dec, distance AU, and their speeds per day] |
+| `fixstar(name, jdEt, flags)` | Fixed star, by name (`Spica`), designation (`,alVir`, `,67Vir`) or both (`Spica,alVir`) |
+| `setSidMode(mode)` / `getAyanamsa(jdEt)` | Sidereal mode, and its **mean** ayanamsa (no nutation) |
+| `houses(jdUt, lat, lonEast, hsys)` | Cusps 1–12 (`cusps[1..12]`) and `ascmc` = [Asc, MC, ARMC, vertex, equatorial ascendant, …] |
+| `riseTrans(jdUt, body, flags, rsmi, geo, {pressure, temperature})` | Next rise / set / upper or lower transit after `jdUt`, or `null` (circumpolar) |
+| `azalt(...)` / `azaltRev(...)` | Ecliptic or equatorial ⇄ horizon (azimuth from the south, towards the west) |
+| `refrac(alt, pressure, temperature, dir)` | Atmospheric refraction, true ⇄ apparent |
+| `setTopo(geo)` | Observer for topocentric positions |
+
+Body numbers: 0 Sun, 1 Moon, 2 Mercury, 3 Venus, 4 Mars, 5 Jupiter, 6 Saturn, 7 Uranus, 8 Neptune,
+9 Pluto, 10 mean lunar node, 11 true (osculating) lunar node.
+
+Flags (`SeFlag`): `swieph`, `speed`, `truePos` (geometric: no light time, aberration or deflection),
+`noNut`, `noAberr`, `noGDefl`, `equatorial` (RA/Dec of date), `topoctr`, `sidereal`.
+
+Semantics worth knowing (they match the Swiss Ephemeris API's behaviour):
+
+- `sidereal` longitudes are measured from the **mean** equinox: tropical (no nutation) − ayanamsa.
+- `equatorial` output ignores `sidereal`: RA/Dec on the mean equator of date.
+- The mean node includes nutation unless `noNut`; the true node is osculating.
+- `riseTrans` honours `truePos` (Swiss Ephemeris 2.10 ignores it there; 2.02 honoured it).
+- Errors (no pack for a date, unknown star, unsupported flag) throw `EphemerisException`.
+
+### Lower level
+
+- `VjePack(bytes)`, `VjeStore` — one pack / a set of packs; `state(VjeBody, jdTdb)` gives raw
+  ICRF positions (km) and velocities (km/day).
+- `StarCatalogue.parse(csv)`, `Star.barycentric(jd)` — the star catalogue and straight-line space
+  motion.
+- `deltaTSeconds(jdUt)`, `deltaTDays(jdUt)`.
+- `nutationModel` — `NutationModel.iau2000b` (default; within 1 mas of 2000A, ~17× faster) or
+  `iau2000a`.
+
+---
+
+## Sidereal modes (ayanamsas)
+
+`setSidMode(mode)` with the Swiss Ephemeris mode numbers:
+
+| Mode | Name | Definition used |
+|---|---|---|
+| 0 | Fagan/Bradley | 24°02′31.36″ on 1 Jan 1950 |
+| 1 | Lahiri | 23°15′00.658″ (true) on 21 Mar 1956 0h TT (Indian Astronomical Ephemeris 1985) |
+| 2 | DeLuce | 0° on 1 Jan 1 BCE (Julian) |
+| 3 | Raman | 21.014210012518° at J1900.0 |
+| 4 | Usha-Shashi | 18°39′39.46″ at J1900.0 |
+| 5 | Krishnamurti | 22.363889° at J1900.0 |
+| 6 | Djwhal Khul | 26.9630976° at J1900.0 |
+| 7 | Yukteshwar | 21.082222° at J1900.0 |
+| 8 | J.N. Bhasin | 21.365556° at J1900.0 |
+| 14 | Aldebaran at 15° Taurus | from the catalogue, on 1 Jan 100 BCE |
+| 15 | Hipparchus | −9°20′ at JD 1674484 |
+| 16 | Sassanian | 0° at JD 1927135.8747793 |
+| 17 | Galactic Centre at 0° Sagittarius | apparent Sgr A* (Reid & Brunthaler 2004) |
+
+Each epoch mode is carried to other dates by the "traditional" algorithm: the vernal point's
+motion measured on the ecliptic of the mode's epoch (Vondrák 2011). Star-anchored ayanamsas (True
+Lahiri on Spica, Pushya on δ Cnc, Rohini on Aldebaran, …) are built on top as in the example
+above.
+
+Option bit `SeConst.sidbitSsyPlane` (0x200): sidereal positions on the solar system's invariable
+plane (Souami & Souchay 2012), counted from the mode epoch's vernal point on that plane plus its
+ayanamsa. This is used, for example, by the Jagannatha ayanamsa.
+
+---
+
+## Data packs
+
+`assets/vje/` holds six packs covering **1798–2403** (3.6 MB). The complete set is 300 packs
+(178 MB) covering 13,139 BCE – AD 17,139. It is built by the tool below and not committed; its
+manifest, with each file's range, source and SHA-256, is in
+[assets/full_range_manifest.json](assets/full_range_manifest.json). Load any subset: a
+`VjeStore` picks the pack that covers each moment and throws a clear error outside them.
+
+### Pack layout
+
+Pack *i* covers TDB JD `[2451545 + 36864·i, 2451545 + 36864·(i+1))`, about 101 years. That is a
+multiple of every body's segment length, so segments never straddle packs. Packs that lie wholly
+inside DE442's span come from DE442; all others come from DE441.
+
+### Format (`.vje`, little-endian)
+
+```
+header (36 bytes): "VJE1", u16 version = 1, u16 bodies, f64 start JD, f64 end JD (TDB),
+                   f64 EMRAT (Earth/Moon mass ratio), u16 source (441 or 442), u16 reserved
+per body (36 bytes): u16 body, u16 index stride, f64 segment days, f64 quantum (km),
+                     u32 segments, u32 index offset, u32 data offset, u32 data length
+index: u32 byte offsets (within the body's data) of every stride-th segment
+data: per segment, per x/y/z: u8 coefficient count, then zigzag-LEB128 varints in units of the quantum
+```
+
+Bodies: Moon (geocentric), Earth–Moon barycentre, Sun, Mercury, Venus, Mars, Jupiter, Saturn,
+Uranus, Neptune and Pluto (system barycentres), all ICRF, relative to the solar-system barycentre
+except the Moon. Earth = EMB − Moon/(1 + EMRAT).
+
+Segment lengths and degrees were chosen by measurement. Tolerances: 0.0005″ geocentric at each
+body's closest approach, split between the body (0.6) and the Earth (0.4, sized at Venus's 0.26 AU).
+
+---
+
+## Rebuilding everything from the sources
+
+Nothing generated needs to be trusted: every table and pack can be rebuilt. Source downloads go in
+`.ephe-src/` (git-ignored).
+
+```sh
+# 1. JPL ephemerides (public domain): DE442 120 MB, DE441 3.3 GB
+mkdir -p .ephe-src/jpl && cd .ephe-src/jpl
+curl -O https://ssd.jpl.nasa.gov/ftp/eph/planets/bsp/de442.bsp
+curl -O https://ssd.jpl.nasa.gov/ftp/eph/planets/bsp/de441.bsp
+cd ../..
+
+# 2. Packs: bundled 1798–2403, or all 300 (≈ 3–5 minutes compiled)
+dart run tool/build_vje.dart assets/vje -2 3
+dart compile exe tool/build_vje.dart -o /tmp/build_vje && /tmp/build_vje packs -150 149
+
+# 3. ERFA tables (from a checkout of github.com/liberfa/erfa)
+git clone --depth 1 https://github.com/liberfa/erfa .ephe-src/erfa
+python3 -I tool/gen_erfa_tables.py .ephe-src/erfa/src
+
+# 4. ΔT tables: Skyfield's bundled SMH 2016 table + historic table, IERS finals
+#    (see the header of tool/gen_deltat.py for the files and where they go)
+python3 -I tool/gen_deltat.py .ephe-src/deltat
+
+# 5. Star catalogue: CDS VizieR (I/311, IV/27A, III/213) and the IAU WGSN names
+#    (see the header of tool/build_stars.py)
+python3 -I tool/build_stars.py .ephe-src/stars
+```
+
+The builder checks every segment densely against the JPL file and raises the polynomial degree
+where needed, so the tolerance is guaranteed, not sampled.
+
+---
+
+## How it works
+
+Pipeline for one apparent position at TT `t`:
+
+1. TDB = TT + (TDB−TT). Uses a two-term approximation (Kaplan 2005), within ~50 µs of the full
+   Fairhead–Bretagnon series, which is also included.
+2. Barycentric Earth from the EMB and geocentric Moon packs; target from its pack.
+3. Light time: three iterations of `P(t − τ) − E(t)`.
+4. Light deflection by the Sun (`eraLd`), then annual aberration (`eraAb`, relativistic).
+5. ICRS → mean equator of date: Vondrák 2011 long-term precession with frame bias (`eraLtpb`).
+   Then nutation (`eraNut00b`/`a`) → true equator of date.
+6. Ecliptic of date via the true obliquity (Vondrák mean obliquity + Δε), or equatorial output.
+7. Speeds by central differences.
+
+**Fixed stars:** Hipparcos 2007 (epoch J1991.25) with parallax, proper motion and radial
+velocity, moved in a straight line, then parallax, deflection (`eraLdsun`) and aberration.
+
+**Sidereal time:** IAU 2006 GMST plus the equation of the equinoxes for 1850–2050. Outside that
+window it is the Earth rotation angle minus the equation of the origins, taken from the same
+Vondrák/nutation matrix as the planets and joined continuously at both ends. This keeps the Lagna
+consistent with the planets over millennia.
+
+**Houses:** Porphyry, Placidus, Koch, Regiomontanus, Campanus, axial rotation, Polich–Page
+(topocentric) and Alcabitius, built from first principles (great-circle constructions and
+semi-arc iterations).
+
+**Rise/set:** an altitude-crossing search with horizontal parallax, optional disc-centre and
+refraction (Saemundsson/Bennett).
+
+### ΔT
+
+| Span | Source |
+|---|---|
+| before 720 BCE | Cubic join (800 years) to the SMH 2016 long-term parabola, then the parabola |
+| 720 BCE – 1955 | Stephenson, Morrison & Hohenkerk 2016 splines, with the 2020 addendum |
+| 1955 – Dec 2026 | Observed: yearly values with 4-point cubic interpolation (historic table, then IERS) |
+| after Dec 2026 | Cubic join from the current trend to the parabola by AD 2800 |
+
+To refresh the observed part, re-run `tool/gen_deltat.py` with a new IERS `finals` file.
+
+---
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `lib/veda_ephemeris.dart` | Public exports |
+| `lib/src/ephemeris.dart` | The `Ephemeris` interface, flags, constants, result types |
+| `lib/src/vje.dart` | `.vje` pack reader (`VjePack`, `VjeStore`) |
+| `lib/src/vj/vj_ephemeris.dart` | `VjEphemeris`: the implementation |
+| `lib/src/vj/reduce.dart` | Apparent places (light time, deflection, aberration, frames) |
+| `lib/src/vj/erfa.dart`, `erfa_tables.dart` | ERFA ports and their coefficient tables (generated) |
+| `lib/src/vj/houses.dart` | House systems |
+| `lib/src/vj/stars.dart` | Star catalogue and space motion |
+| `lib/src/vj/ayanamsa_modes.dart` | Sidereal mode definitions |
+| `lib/src/vj/deltat.dart`, `deltat_tables.dart` | ΔT model and data (generated) |
+| `assets/vje/` | Bundled packs, 1798–2403 |
+| `assets/stars/stars.csv` | 3,644 stars (Bayer/Flamsteed/IAU names) |
+| `assets/full_range_manifest.json` | Manifest of the 300-pack set |
+| `tool/` | `spk.dart` (JPL SPK/DAF reader), `fit.dart`, `build_vje.dart`, and the table generators |
+| `third_party/` | Licence notices of ERFA (BSD-3) and Skyfield (MIT) |
+| `docs/` | `DATA_SOURCES.md` (every input and its terms), `VALIDATION.md` (all checks and differences) |
+
+---
+
+## Testing
+
+```sh
+flutter test        # (dev dependencies use Flutter's test package)
+flutter analyze
+```
+
+- `test/erfa_test.dart`: the ports against ERFA's published test values.
+- `test/vje_test.dart`: the bundled packs cover 1798–2403 without gaps.
+- `test/vj_deltat_test.dart`: ΔT anchors and smooth joins.
+- `test/reference_test.dart`: the reference chart, golden values, every house system, errors.
+- `test/tool/vje_test.dart`: rebuilds a pack and checks it against DE442 (runs only when
+  `.ephe-src/jpl/de442.bsp` is present).
+
+The comparisons against Swiss Ephemeris (results in [docs/VALIDATION.md](docs/VALIDATION.md)) live
+with the app this was written for, because they need Swiss Ephemeris itself.
+
+---
+
+## Limitations and known differences
+
+- Bodies: Sun, Moon, the planets, Pluto and the lunar nodes. No asteroids, centaurs (e.g.
+  Chiron), fictitious bodies, lunar apsides (Lilith) or planetary nodes.
+- Outside 1600–2100 the real uncertainty of ΔT (minutes in antiquity, hours by 3000 BCE)
+  dominates. Planet positions stay good; the Lagna, houses and Moon timing do not.
+- The full range needs the 300-pack set, which is not in git.
+- Each difference from Swiss Ephemeris (JPL version, the mean-node theory, far-era obliquity and
+  sidereal time, ΔT model, a few ayanamsa constants, refraction above 5°, the topocentric Moon) is
+  measured and explained in [docs/VALIDATION.md](docs/VALIDATION.md).
+
+---
+
+## Licensing
+
+**Not yet decided; all rights reserved by the author until then.** The third-party inputs allow
+any licence for this package, provided their notices are kept:
+
+- JPL ephemerides: public domain.
+- ERFA: BSD 3-clause (`third_party/erfa/LICENSE`).
+- Skyfield (source of the ΔT tables): MIT (`third_party/skyfield/LICENSE`).
+- IERS, CDS/VizieR and IAU data: free use with acknowledgement.
+- Published formulas and values: facts.
+
+
+---
+
+## Acknowledgements
+
+NASA JPL (DE442, DE441) · ERFA / IAU SOFA · Stephenson, Morrison & Hohenkerk (ΔT) · IERS ·
+CDS/VizieR (Hipparcos, IV/27A, III/213) · IAU WGSN (star names) · Skyfield (B. Rhodes) ·
+Vondrák, Capitaine & Wallace (precession) · Souami & Souchay (invariable plane) · Reid &
+Brunthaler (Sgr A*).

@@ -1,0 +1,14 @@
+name: veda_ephemeris
+description: "A pure-Dart astronomical ephemeris: JPL DE442/DE441 data re-fitted into compact packs, with IAU/IERS reductions (ERFA ports), fixed stars, houses, rise/set, ΔT and sidereal (ayanamsa) modes. 13,139 BCE – AD 17,139."
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.13.7
+
+# The library itself has no dependencies (pure Dart). Tests use Flutter's
+# test package and lints; run them with `flutter test`.
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

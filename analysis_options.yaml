@@ -1,0 +1,37 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  language:
+    # Catch silent int/double and dynamic mistakes: the engine must match
+    # the guide's §10 numbers to the printed precision.
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+  errors:
+    # The engine and its tests must stay warning-free.
+    unused_import: error
+    unused_local_variable: error
+    dead_code: warning
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - windows/**
+    - macos/**
+    - linux/**
+
+linter:
+  rules:
+    - prefer_final_locals
+    - prefer_final_in_for_each
+    - avoid_dynamic_calls
+    - always_declare_return_types
+    - avoid_redundant_argument_values
+    - prefer_single_quotes
+    - unawaited_futures
+    - directives_ordering
+    - avoid_print
+    - unnecessary_parenthesis
+    - use_named_constants
+    - prefer_const_constructors
+    - prefer_const_declarations
