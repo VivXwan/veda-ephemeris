@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 // Ports of routines from the ERFA library (the BSD-licensed derivative of
 // the IAU SOFA library), translated to Dart. Each function names its ERFA
 // original.

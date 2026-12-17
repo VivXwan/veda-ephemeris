@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 // Expected values from ERFA's own test suite (t_erfa_c.c, BSD-3).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:veda_ephemeris/src/vj/erfa.dart';

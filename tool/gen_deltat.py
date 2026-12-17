@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Vivaswan
 """Generates lib/src/vj/deltat_tables.dart. Run from the repo root:
     python3 -I tool/gen_deltat.py .ephe-src/deltat
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 /// ΔT = TT − UT: the Stephenson–Morrison–Hohenkerk (2016, 2020) splines for
 /// 720 BC – AD 1955, observed values since (4-point cubic), and the SMH long-term
 /// parabola beyond, joined by cubic (Hermite) splines over 800 years as in

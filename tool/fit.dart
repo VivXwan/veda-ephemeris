@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 /// Chebyshev re-fitting and quantisation for the compact ephemeris format.
 library;
 

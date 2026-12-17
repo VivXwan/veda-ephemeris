@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 /// The astronomy interface.
 ///
 /// Its calls mirror the widely used Swiss Ephemeris C API (`swe_calc`,

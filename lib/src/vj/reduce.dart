@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 /// Apparent places from the compact ephemeris: light time, light deflection,
 /// aberration, precession (Vondrák 2011, with ICRS frame bias) and nutation
 /// (IAU 2000A). Models from ERFA (see erfa.dart).

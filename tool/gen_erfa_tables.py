@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Vivaswan
 """Generates lib/src/vj/erfa_tables.dart from ERFA C sources
 (BSD-3, see third_party/erfa/LICENSE). Run from the repo root:
     python3 -I tool/gen_erfa_tables.py .ephe-src/erfa/src

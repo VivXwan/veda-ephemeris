@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';

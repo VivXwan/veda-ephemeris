@@ -1,0 +1,30 @@
+Veda Ephemeris
+Copyright 2026 Vivaswan
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software and data from third parties:
+
+- ERFA (Essential Routines for Fundamental Astronomy), Copyright (C) 2013-2021,
+  NumFOCUS Foundation, derived with permission from the IAU SOFA library.
+  BSD 3-clause licence: third_party/erfa/LICENSE. Ported to Dart in
+  lib/src/vj/erfa.dart and lib/src/vj/erfa_tables.dart. This software is not
+  SOFA software and is not endorsed by the IAU SOFA Board.
+
+- ΔT tables from Skyfield, Copyright (C) 2013-2018 Brandon Rhodes, MIT licence:
+  third_party/skyfield/LICENSE (lib/src/vj/deltat_tables.dart). The splines are
+  from Stephenson, Morrison & Hohenkerk (2016, 2020 addendum).
+
+- Planetary and lunar ephemerides JPL DE442 and DE441, NASA Jet Propulsion
+  Laboratory (public domain), re-fitted into packs/ and assets/vje/.
+
+- Earth orientation data from the International Earth Rotation and Reference
+  Systems Service (IERS).
+
+- Star data from the CDS VizieR service, Strasbourg: Hipparcos, the new
+  reduction (van Leeuwen 2007, I/311); the HD-DM-GC-HR-HIP-Bayer-Flamsteed
+  cross index (Kostjuk 2002, IV/27A); the General Catalogue of Radial
+  Velocities (Barbier-Brossat & Figon 2000, III/213); and star names from the
+  IAU Working Group on Star Names (WGSN). assets/stars/stars.csv.
+
+Full list of sources and models: docs/DATA_SOURCES.md.

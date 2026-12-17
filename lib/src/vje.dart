@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 /// The compact ephemeris format (`.vje`): Chebyshev segments re-fitted from
 /// JPL DE442/DE441 (public domain), coefficients stored as quantised
 /// zigzag varints. Pure Dart; reads bytes, never files.

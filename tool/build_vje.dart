@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 /// Builds `.vje` packs from JPL SPK files.
 ///
 ///     dart run tool/build_vje.dart OUT_DIR FIRST_PACK LAST_PACK

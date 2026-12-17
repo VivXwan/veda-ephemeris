@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 /// The pure-Dart ephemeris: JPL DE442/DE441 data (via `.vje` packs) and
 /// IAU/IERS models (via ERFA ports), behind the engine's [Ephemeris]
 /// interface. Where the interface follows Swiss Ephemeris conventions (flag

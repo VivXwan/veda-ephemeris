@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Vivaswan
 """Builds assets/stars/stars.csv from public catalogues (CDS VizieR, via the
 CfA mirror) and the IAU WGSN star-name list. Run from the repo root:
     python3 -I tool/build_stars.py .ephe-src/stars

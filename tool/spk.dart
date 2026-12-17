@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 /// Reader for JPL planetary ephemerides in NAIF SPK (DAF) form, as
 /// published at ssd.jpl.nasa.gov (de44x.bsp).
 ///

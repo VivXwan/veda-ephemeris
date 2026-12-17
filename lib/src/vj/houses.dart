@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 /// House cusps from first principles: ARMC (apparent sidereal time + east
 /// longitude), the true obliquity and the observer's latitude. Each system's
 /// cusps are intersections of the ecliptic with that system's house

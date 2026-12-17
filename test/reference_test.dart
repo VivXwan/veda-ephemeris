@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 // End-to-end checks of the public API on a reference chart: 4 April 1970,
 // 17:50:40 IST (UT+5:30), Machilipatnam (81°08′ E, 16°10′ N), the "True
 // Lahiri / Chitrapaksha" ayanamsa (Spica fixed at 180°).

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Vivaswan
 """Writes (or, with --verify, checks) packs/manifest.json for the .vje packs.
 Run from the repo root:
     python3 -I tool/make_manifest.py            # regenerate

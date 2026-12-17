@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 /// Sidereal modes: an ayanamsa value at an epoch, carried by precession
 /// (the "traditional algorithm": the vernal point's motion measured on the
 /// ecliptic of the epoch), using the Vondrák 2011 equator and ecliptic.

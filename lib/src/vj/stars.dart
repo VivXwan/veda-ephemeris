@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 /// Fixed stars: the catalogue built by tool/build_stars.py (Hipparcos
 /// 2007 astrometry, epoch J1991.25) and their apparent places.
 library;

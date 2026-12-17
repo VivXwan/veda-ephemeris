@@ -19,7 +19,7 @@ houses, sidereal time, rise/set, ΔT and sidereal (ayanamsa) modes, from **13,14
   black-box, by comparing outputs.
 
 Status: complete and validated (see [docs/VALIDATION.md](docs/VALIDATION.md)); version 0.1.0;
-private; licence not yet chosen (see [Licensing](#licensing)).
+licensed under [Apache-2.0](#licensing).
 
 ---
 
@@ -392,14 +392,20 @@ with the app this was written for, because they need Swiss Ephemeris itself.
 
 ## Licensing
 
-**Not yet decided; all rights reserved by the author until then.** The third-party inputs allow
-any licence for this package, provided their notices are kept:
+**Apache License 2.0** ([LICENSE](LICENSE)), Copyright 2026 Vivaswan. Anyone may use, modify and
+distribute it, also in closed-source and commercial software, provided that they:
+- keep the licence and the [NOTICE](NOTICE) file (with its third-party attributions);
+- state significant changes they make.
 
+The licence includes a patent grant from contributors. Contributions are accepted under the same
+licence.
+
+Third-party parts keep their own terms, all compatible with Apache-2.0 (details in
+[NOTICE](NOTICE) and [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md)):
+- ERFA ports: BSD 3-clause ([third_party/erfa/LICENSE](third_party/erfa/LICENSE)).
+- ΔT tables via Skyfield: MIT ([third_party/skyfield/LICENSE](third_party/skyfield/LICENSE)).
 - JPL ephemerides: public domain.
-- ERFA: BSD 3-clause (`third_party/erfa/LICENSE`).
-- Skyfield (source of the ΔT tables): MIT (`third_party/skyfield/LICENSE`).
 - IERS, CDS/VizieR and IAU data: free use with acknowledgement.
-- Published formulas and values: facts.
 
 
 ---

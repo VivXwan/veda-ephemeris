@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Vivaswan
 // The complete pack set in packs/: manifest, coverage, and continuity at
 // every pack boundary. (SHA-256 checksums: tool/make_manifest.py --verify.)
 import 'dart:convert';
