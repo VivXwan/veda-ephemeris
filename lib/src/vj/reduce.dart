@@ -27,10 +27,14 @@ final class Corrections {
     this.aberration = true,
     this.nutation = true,
     this.frame = Frame.eclipticOfDate,
+    this.bias = true,
   });
 
   final bool lightTime, deflection, aberration, nutation;
   final Frame frame;
+
+  /// Whether the ICRS → J2000 frame bias is applied (up to 0.02″).
+  final bool bias;
 }
 
 enum Frame {
@@ -42,7 +46,16 @@ enum Frame {
 
   /// Ecliptic and equinox of date.
   eclipticOfDate,
+
+  /// Mean equator and equinox of J2000.0.
+  equatorJ2000,
+
+  /// Mean ecliptic and equinox of J2000.0.
+  eclipticJ2000,
 }
+
+/// Barycentric state (AU, AU/day) of a body as a function of TDB.
+typedef StateAt = ({Vec3 pos, Vec3 vel}) Function(double jdTdb);
 
 /// Spherical place: longitude (or RA) and latitude (or Dec) in degrees,
 /// distance in AU.
@@ -105,6 +118,18 @@ final class Reducer {
     return (pos: [for (final v in s.pos) v / auKm], vel: [for (final v in s.vel) v / auKm]);
   }
 
+  /// Barycentric state (AU, AU/day) of a body from the packs of small bodies.
+  ({Vec3 pos, Vec3 vel}) smallBody(VjeBody body, double jd) {
+    final s = store.state(body, jd);
+    return (pos: [for (final v in s.pos) v / auKm], vel: [for (final v in s.vel) v / auKm]);
+  }
+
+  /// Barycentric state (AU, AU/day) of the Earth–Moon barycentre.
+  ({Vec3 pos, Vec3 vel}) earthMoonBarycentre(double jd) {
+    final s = store.state(VjeBody.emb, jd);
+    return (pos: [for (final v in s.pos) v / auKm], vel: [for (final v in s.vel) v / auKm]);
+  }
+
   /// Geometric geocentric Moon (ICRS) at TT [jdTt]: position (AU) and the
   /// velocity (AU/day) of the same polynomials, exact where segments join.
   ({Vec3 pos, Vec3 vel}) geocentricMoon(double jdTt) {
@@ -122,29 +147,45 @@ final class Reducer {
   }
 
   /// The apparent vector (AU) in the requested frame.
-  Vec3 vector(VjTarget t, double jdTt, Corrections c, {Vec3? observer, Vec3? observerVel}) {
+  Vec3 vector(VjTarget t, double jdTt, Corrections c, {Vec3? observer, Vec3? observerVel}) =>
+      vectorOf((jd) => barycentric(t, jd), jdTt, c, isSun: t == VjTarget.sun, observer: observer, observerVel: observerVel);
+
+  /// The apparent vector (AU) of the body moving as [target], in the
+  /// requested frame, seen from the geocentre plus [observer] (ICRS, AU), or
+  /// from the body moving as [center].
+  Vec3 vectorOf(StateAt target, double jdTt, Corrections c,
+      {bool isSun = false, StateAt? center, Vec3? observer, Vec3? observerVel}) {
     final fr = _frame(jdTt);
     final tdb = fr.tdb;
-    final obs = [for (var i = 0; i < 3; i++) fr.earthPos[i] + (observer?[i] ?? 0)];
-    final obsVel = [for (var i = 0; i < 3; i++) fr.earthVel[i] + (observerVel?[i] ?? 0)];
+    final from = center?.call(tdb);
+    final obs = from?.pos ?? [for (var i = 0; i < 3; i++) fr.earthPos[i] + (observer?[i] ?? 0)];
+    final obsVel = from?.vel ?? [for (var i = 0; i < 3; i++) fr.earthVel[i] + (observerVel?[i] ?? 0)];
     final sun = fr.sun;
 
     // Light time.
     var tau = 0.0;
-    var p = barycentric(t, tdb).pos;
+    var p = target(tdb).pos;
     var g = [for (var i = 0; i < 3; i++) p[i] - obs[i]];
     if (c.lightTime) {
       for (var k = 0; k < 3; k++) {
         tau = mod(g) / cAuPerDay;
-        p = barycentric(t, tdb - tau).pos;
+        p = target(tdb - tau).pos;
         g = [for (var i = 0; i < 3; i++) p[i] - obs[i]];
       }
     }
+    return _corrected(g, p, tau, isSun, obs, obsVel, sun, tdb, jdTt, c);
+  }
+
+  /// Deflection, aberration and frame for a point at barycentric [p], seen
+  /// from [obs] along [g] with light time [tau].
+  Vec3 _corrected(Vec3 g, Vec3 p, double tau, bool isSun, Vec3 obs, Vec3 obsVel, Vec3 sun, double tdb, double jdTt,
+      Corrections c) {
     final dist = mod(g);
+    if (dist == 0) return [0.0, 0.0, 0.0];
     var u = unit(g);
 
     // Deflection by the Sun (not for the Sun itself).
-    if (c.deflection && t != VjTarget.sun) {
+    if (c.deflection && !isSun) {
       final sunAtEmit = c.lightTime ? barycentric(VjTarget.sun, tdb - tau).pos : sun;
       final q = unit([for (var i = 0; i < 3; i++) p[i] - sunAtEmit[i]]);
       final eh = [for (var i = 0; i < 3; i++) obs[i] - sun[i]];
@@ -159,8 +200,21 @@ final class Reducer {
       u = ab(u, vv, s, math.sqrt(1 - dot(vv, vv)));
     }
 
-    return _toFrame([for (final x in u) x * dist], jdTt, c);
+    return toFrame([for (final x in u) x * dist], jdTt, c);
   }
+
+  /// The vector to a point fixed at [bary] (barycentric, AU, ICRS) at TT
+  /// [jdTt], as seen from the geocentre plus [observer]: no light time.
+  Vec3 pointVector(Vec3 bary, double jdTt, Corrections c, {Vec3? observer, Vec3? observerVel}) {
+    final fr = _frame(jdTt);
+    final obs = [for (var i = 0; i < 3; i++) fr.earthPos[i] + (observer?[i] ?? 0)];
+    final obsVel = [for (var i = 0; i < 3; i++) fr.earthVel[i] + (observerVel?[i] ?? 0)];
+    final g = [for (var i = 0; i < 3; i++) bary[i] - obs[i]];
+    return _corrected(g, bary, 0, false, obs, obsVel, fr.sun, fr.tdb, jdTt, c);
+  }
+
+  /// TDB for TT [jdTt].
+  double tdbOf(double jdTt) => _frame(jdTt).tdb;
 
   /// Apparent vector (AU) of a star whose barycentric position at TT
   /// [jdTt] is [starBary]: annual parallax, deflection by the Sun
@@ -179,14 +233,29 @@ final class Reducer {
       final vv = [for (final x in obsVel) x / cAuPerDay];
       u = ab(u, vv, mod(eh), math.sqrt(1 - dot(vv, vv)));
     }
-    return _toFrame([for (final x in u) x * dist], jdTt, c);
+    return toFrame([for (final x in u) x * dist], jdTt, c);
   }
 
-  Vec3 _toFrame(Vec3 v, double jdTt, Corrections c) {
+  /// Frame bias, ICRS → mean equator and equinox of J2000.0.
+  static final Mat3 biasMatrix = mxm(ltpb(2000.0), _transpose(ltp(2000.0)));
+
+  static Mat3 _transpose(Mat3 m) => [
+        for (var i = 0; i < 3; i++) [m[0][i], m[1][i], m[2][i]],
+      ];
+
+  /// Mean obliquity of J2000.0 (IAU 2006), radians.
+  static const double obliquityJ2000 = 84381.406 * das2r;
+
+  /// An ICRS vector in the frame [c] asks for.
+  Vec3 toFrame(Vec3 v, double jdTt, Corrections c) {
     var out = v;
     if (c.frame == Frame.icrs) return out;
+    if (c.frame == Frame.equatorJ2000 || c.frame == Frame.eclipticJ2000) {
+      if (c.bias) out = mxv(biasMatrix, out);
+      return c.frame == Frame.eclipticJ2000 ? mxv(rx(obliquityJ2000), out) : out;
+    }
     final fr = _frame(jdTt);
-    out = mxv(fr.pb, out);
+    out = mxv(c.bias ? fr.pb : ltp(julianEpoch(jdTt)), out);
     final epsA = fr.epsA;
     var eps = epsA;
     if (c.nutation) {
@@ -195,6 +264,14 @@ final class Reducer {
     }
     if (c.frame == Frame.eclipticOfDate) out = mxv(rx(eps), out);
     return out;
+  }
+
+  /// The inverse of [toFrame].
+  Vec3 fromFrame(Vec3 v, double jdTt, Corrections c) {
+    final m = [
+      for (var i = 0; i < 3; i++) toFrame([for (var k = 0; k < 3; k++) k == i ? 1.0 : 0.0], jdTt, c),
+    ];
+    return mxv(m, v);
   }
 
   /// Nutation matrix, mean → true equator of date (eraNumat).

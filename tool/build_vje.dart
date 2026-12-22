@@ -99,21 +99,33 @@ double emratOf(SpkFile src, double jd) =>
 /// from [src] to [blendFrom] (otherwise), with a smoothstep weight so both
 /// position and velocity are continuous at the ends.
 Uint8List buildPack(SpkFile src, int source, double a, double b, {SpkFile? blendFrom, bool blendRising = true}) {
-  const stride = 16;
-  final tables = <(int, int, double, double, int, List<int>, List<int>)>[];
-  for (final (body, days, baseN, tol) in _bodies) {
-    final q = 0.6 * tol / math.sqrt(baseN + 1);
+  List<double> Function(double) motion(int body) {
     final main = _fn(src, body);
-    final other = blendFrom == null ? null : _fn(blendFrom, body);
-    List<double> fn(double t) {
+    if (blendFrom == null) return main;
+    final other = _fn(blendFrom, body);
+    return (t) {
       final m = main(t);
-      if (other == null) return m;
       final x = ((t - a) / (b - a)).clamp(0.0, 1.0);
       final s = x * x * (3 - 2 * x);
       final w = blendRising ? s : 1 - s; // weight of [src]
       final o = other(t);
       return [for (var k = 0; k < 3; k++) w * m[k] + (1 - w) * o[k]];
-    }
+    };
+  }
+
+  return packBodies(_bodies, motion, a, b,
+      source: source, emrat: emratOf(src, (a + b) / 2), flags: blendFrom == null ? 0 : 1); // 1: blended with DE441 at the outer edge
+}
+
+/// Fits and packs [bodies] (code, segment days, base degree, tolerance km)
+/// moving as [motion] says (km, at TDB) over [a, b).
+Uint8List packBodies(List<(int, double, int, double)> bodies, List<double> Function(double) Function(int body) motion, double a, double b,
+    {required int source, double emrat = 0, int flags = 0}) {
+  const stride = 16;
+  final tables = <(int, int, double, double, int, List<int>, List<int>)>[];
+  for (final (body, days, baseN, tol) in bodies) {
+    final q = 0.6 * tol / math.sqrt(baseN + 1);
+    final fn = motion(body);
     final count = ((b - a) / days).round();
     final data = <int>[], index = <int>[];
     for (var g = 0; g < count; g++) {
@@ -148,9 +160,9 @@ Uint8List buildPack(SpkFile src, int source, double a, double b, {SpkFile? blend
     ..setUint16(6, tables.length, Endian.little)
     ..setFloat64(8, a, Endian.little)
     ..setFloat64(16, b, Endian.little)
-    ..setFloat64(24, emratOf(src, (a + b) / 2), Endian.little)
+    ..setFloat64(24, emrat, Endian.little)
     ..setUint16(32, source, Endian.little)
-    ..setUint16(34, blendFrom == null ? 0 : 1, Endian.little); // 1: blended with DE441 at the outer edge
+    ..setUint16(34, flags, Endian.little);
   header.add(h.buffer.asUint8List());
   final dirSize = 36 * tables.length;
   var offset = 36 + dirSize;

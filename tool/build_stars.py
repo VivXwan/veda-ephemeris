@@ -7,8 +7,8 @@ CfA mirror) and the IAU WGSN star-name list. Run from the repo root:
 Sources:
   I/311   Hipparcos, the new reduction (van Leeuwen 2007): HIP, RA, Dec
           (ICRS, epoch J1991.25), parallax, proper motions (mas/yr; pmRA
-          includes cos δ), Hp magnitude.
-  IV/27A  HD-DM-GC-HR-HIP-Bayer-Flamsteed cross index (Kostjuk 2002).
+          includes cos δ), Hp magnitude (used only where no V is known).
+  IV/27A  HD-DM-GC-HR-HIP-Bayer-Flamsteed cross index (Kostjuk 2002); V magnitudes.
   III/213 General Catalogue of Radial Velocities (Barbier-Brossat & Figon 2000).
   IAU-CSN IAU Catalog of Star Names (WGSN), for proper names.
 """
@@ -55,6 +55,7 @@ for r in tsv("xindex.tsv"):
         continue
     s = stars.setdefault(h, {"bayer": "", "flam": "", "name": ""})
     s["bayer"] = s["bayer"] or bayer_code(r.get("Bayer", ""), r.get("Cst", ""))
+    s["v"] = s.get("v") or r.get("Vmag", "").strip()
     fl = r.get("Fl", "").strip()
     if fl and r.get("Cst", "").strip():
         s["flam"] = s["flam"] or f"{fl}{r['Cst'].strip()}"
@@ -75,10 +76,14 @@ for line in open(f"{src}/iau_names.txt", encoding="utf-8"):
         continue
     s = stars.setdefault(h, {"bayer": "", "flam": "", "name": ""})
     s["name"] = s["name"] or name
+    try:
+        s["v"] = s.get("v") or f"{float(t[-7]):.2f}"
+    except ValueError:
+        pass
     if not s["bayer"] and ident != "_" and con != "_":
         s["bayer"] = bayer_code(ident, con)
 
-out = ["# hip,name,bayer,flamsteed,ra_deg,dec_deg,pmra_masyr,pmdec_masyr,plx_mas,rv_kms,mag  (ICRS, epoch J1991.25)"]
+out = ["# hip,name,bayer,flamsteed,ra_deg,dec_deg,pmra_masyr,pmdec_masyr,plx_mas,rv_kms,vmag  (ICRS, epoch J1991.25)"]
 for h in sorted(stars, key=int):
     s, r = stars[h], hip[h]
     try:
@@ -89,6 +94,6 @@ for h in sorted(stars, key=int):
         v = r.get(k, "").strip()
         return v if v else "0"
     out.append(",".join([h, s["name"], s["bayer"], s["flam"], f"{ra:.8f}", f"{de:.8f}", num("pmRA"), num("pmDE"),
-                         num("Plx"), f"{rv.get(h, 0.0):.2f}", num("Hpmag")]))
+                         num("Plx"), f"{rv.get(h, 0.0):.2f}", s.get("v") or num("Hpmag")]))
 open("assets/stars/stars.csv", "w").write("\n".join(out) + "\n")
 print(len(out) - 1, "stars")

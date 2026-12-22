@@ -56,12 +56,39 @@ void main() {
     };
     for (var i = 1; i < packs.length; i++) {
       final jd = packs[i].startJd;
-      for (final b in VjeBody.values) {
+      for (final b in limitKm.keys) {
         final a = packs[i - 1].state(b, jd).pos, c = packs[i].state(b, jd).pos;
         final d = math.sqrt(math.pow(a[0] - c[0], 2) + math.pow(a[1] - c[1], 2) + math.pow(a[2] - c[2], 2));
         expect(d, lessThanOrEqualTo(2 * limitKm[b]!), reason: '${b.name} at ${entries[i]['file']}');
       }
     }
+  });
+
+  test('the small bodies: 7999 BCE – AD 8997, and joined', () {
+    final m = jsonDecode(File('packs/small/manifest.json').readAsStringSync()) as Map<String, dynamic>;
+    final all = [
+      for (final e in (m['packs'] as List).cast<Map<String, dynamic>>())
+        (e['file'] as String, VjePack(File('packs/small/${e['file']}').readAsBytesSync()))
+    ];
+    expect(all, hasLength(19));
+    for (final (name, p) in all) {
+      expect(File('packs/small/$name').lengthSync(), greaterThan(0));
+      expect(p.has(VjeBody.moon), isFalse);
+    }
+    final main = [for (final (name, p) in all) if (name.contains('main')) p];
+    expect(main, hasLength(17));
+    for (var i = 1; i < main.length; i++) {
+      final jd = main[i].startJd;
+      expect(jd, main[i - 1].endJd);
+      for (final b in [VjeBody.ceres, VjeBody.pallas, VjeBody.juno, VjeBody.vesta]) {
+        final a = main[i - 1].state(b, jd).pos, c = main[i].state(b, jd).pos;
+        final d = math.sqrt(math.pow(a[0] - c[0], 2) + math.pow(a[1] - c[1], 2) + math.pow(a[2] - c[2], 2));
+        // Twice 0.0004″ at Vesta's least distance, the strictest of the four.
+        expect(d, lessThan(0.57), reason: '${b.name} at $jd');
+      }
+    }
+    expect(main.first.startJd, lessThan(-1200000));
+    expect(main.last.endJd, greaterThan(5007000));
   });
 
   test('loads as one ephemeris', () {

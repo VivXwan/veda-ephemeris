@@ -16,7 +16,31 @@ This package contains no Swiss Ephemeris code or data. Its inputs, and the terms
 | Refraction | Saemundsson (1986), Bennett (1982) | Published formulas | `vj_ephemeris.dart` |
 | TDB−TT (fast form) | Kaplan 2005, USNO Circular 179, eq. 2.6 | Public domain | `erfa.dart` |
 | Ayanamsa definitions | Defining values at their epochs (IAE 1985 Lahiri; Fagan/Bradley; Krishnamurti/Dawson; Usha-Shashi; Hipparchus/Mercier; Sassanian; DeLuce; Raman, Djwhal Khul, Yukteshwar and J.N. Bhasin at J1900.0) | Facts | `ayanamsa_modes.dart` |
+| Ceres, Pallas, Juno, Vesta | JPL SB441-N16 small-body kernel, ssd.jpl.nasa.gov | Public domain | `assets/vje/small_bundled.vje`, `packs/small/` (`tool/build_small.dart`) |
+| Chiron, Pholus | JPL Horizons (1600–2500); beyond, our own integration from that orbit with the DE441 planets (`tool/integrate.dart`) | Public domain; own work | same |
+| Test kernel of Eros | JPL Horizons | Public domain | `test/data/eros.bsp` |
+| Masses (GM) of the Sun and planets | JPL DE440 (Park et al. 2021) | Public domain | `orbits.dart` |
+| Mean elements of the planets | Simon et al. 1994, as given by Meeus 1998, table 31.A | Published formulas | `orbits.dart` |
+| Series for the Moon's natural apsides | Fitted here to our JPL packs (`tool/fit_moon.dart`), on the arguments of ELP2000-82 (Meeus 1998) | Own work | `moon_series.dart` |
+| Saros series | Worked out here from our packs (`tool/gen_saros.dart`), numbered after van den Bergh | Own work | `saros_table.dart` |
+| Magnitudes of the planets | Mallama & Hilton 2018 | Published formulas | `phenomena.dart` |
+| Magnitude of the Moon | Allen, *Astrophysical Quantities*; thin crescent after Samaha, Asaad & Mikhail 1969 | Published formulas | `phenomena.dart` |
+| Magnitudes of small bodies | IAU H, G system (Bowell et al. 1989); H and G from the JPL Small-Body Database | Published formulas; public domain | `phenomena.dart` |
+| Radii of the bodies | IAU WGCCRE 2015 (Archinal et al. 2018) | Published values | `phenomena.dart` |
+| V magnitudes of the stars | CDS IV/27A (Kostjuk 2002) | as above | `stars.csv` |
+| Leap seconds | IERS Bulletin C | Free use with acknowledgement | `time.dart` |
+| Tidal acceleration in ΔT | −25.82″/cy² of Stephenson, Morrison & Hohenkerk 2016; change with 0.000091·Δṅ·(year − 1955)² | Published values | `deltat.dart` |
+| Earth's shadow in lunar eclipses | Danjon's rule | Published formula | `eclipses.dart` |
+| Sky brightness, extinction, the eye | Schaefer 1990 (PASP 102), 1993 (Vistas in Astronomy 36), 1998 (Sky & Telescope, May) | Published formulas | `visibility.dart` |
+| First crescent | Yallop 1997 (NAO Technical Note 69) | Published formula | `visibility.dart` |
+| Pole of the Galaxy | IAU 1958 in ICRS coordinates (Hipparcos); Liu, Zhu & Zhang 2011 (A&A 526, A16) | Published values | `ayanamsa_modes.dart` |
+| Hypothetical bodies | Hamburg School planets: Neely 1980; Transpluto: Sevin 1952; planet X: Harrington 1988; Neptune and Pluto predictions: Hoyt 1980; others as named in the file | Published elements | `fictitious.dart` |
+
+**Values settled with the help of Swiss Ephemeris' output.** Its manual names, but does not fully give,
+the elements of the White Moon, Proserpina and Waldemath's moon; those numbers, the exact semi-major
+axis of Kronos, and the longitude of δ Cancri in the Sheoran ayanamsa were worked out or confirmed from
+places that the program printed. They are definitions of conventional points, not measurements.
 
 How Swiss Ephemeris applies flags (TRUEPOS, sidereal output, node constructions, refraction thresholds) was established by black-box comparison of its output, and its manual was read for its stated models; its source code was never read.
 
-Acknowledgements to show in any app that uses this package: JPL (DE442/DE441), IERS, CDS/VizieR (Hipparcos, IV/27A, III/213), IAU WGSN, ERFA/SOFA, Stephenson–Morrison–Hohenkerk, Skyfield.
+Acknowledgements to show in any app that uses this package: JPL (DE442/DE441, SB441, Horizons), IERS, CDS/VizieR (Hipparcos, IV/27A, III/213), IAU WGSN, ERFA/SOFA, Stephenson–Morrison–Hohenkerk, Skyfield.

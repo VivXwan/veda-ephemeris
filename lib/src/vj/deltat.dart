@@ -107,5 +107,12 @@ double deltaTSeconds(double jdUt) {
   return _parabola(y);
 }
 
+/// What a tidal acceleration of the Moon greater by [change] (″/century²) adds
+/// to ΔT, in seconds: observations before 1955 are timed by the Moon.
+double tidalCorrection(double jdUt, double change) {
+  final y = _year(jdUt) - 1955;
+  return y >= 0 ? 0 : -0.000091 * change * y * y;
+}
+
 /// ΔT in days.
 double deltaTDays(double jdUt) => deltaTSeconds(jdUt) / 86400;

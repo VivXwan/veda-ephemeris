@@ -5,6 +5,8 @@
 /// the Moon's node crossings).
 library;
 
+import 'dart:math' as math;
+
 import 'ephemeris.dart';
 import 'vj/vj_ephemeris.dart' show norm360;
 
@@ -27,7 +29,7 @@ double _signed(double x) {
 /// Searches over an angle given as a function of time (degrees, any wrap):
 /// a longitude, an elongation, the sum of two longitudes, …
 abstract final class AngleSearch {
-  /// Steps after which [next] gives up.
+  /// Steps after which [next] gives up by default.
   static const int maxSteps = 4000;
 
   /// The first moment from [startJd] at which [q] equals [target], going
@@ -37,7 +39,7 @@ abstract final class AngleSearch {
   /// that step down to [toleranceDays]. The angle must move less than 120°
   /// in a step; two crossings inside one step (around a station) are missed.
   static double next(double Function(double jd) q, double target, double startJd,
-      {bool backward = false, required double stepDays, double toleranceDays = 1e-7}) {
+      {bool backward = false, required double stepDays, double toleranceDays = 1e-7, int maxSteps = AngleSearch.maxSteps}) {
     if (!(stepDays > 0)) throw ArgumentError.value(stepDays, 'stepDays', 'must be positive');
     if (!(toleranceDays > 0)) throw ArgumentError.value(toleranceDays, 'toleranceDays', 'must be positive');
     final step = backward ? -stepDays : stepDays;
@@ -142,9 +144,37 @@ extension Crossings on Ephemeris {
   /// planet that turns within a day of [longitude] can touch it twice
   /// between two samples, and that pair is missed.
   double crossing(int body, double longitude, double jdEt, int flags, {bool backward = false}) {
-    final f = flags & ~SeFlag.speed;
+    final f = flags & ~_shape;
+    // The slowest planet needs 248 years to come round.
     return AngleSearch.next((jd) => calc(jd, body, f).longitude, longitude, jdEt,
-        backward: backward, stepDays: body == 0 ? 10 : 1, toleranceDays: 1e-8);
+        backward: backward, stepDays: body == 0 ? 10 : 1, toleranceDays: 1e-8, maxSteps: 100000);
+  }
+
+  /// Flags that change the form of a result and not the place.
+  static const int _shape = SeFlag.speed | SeFlag.radians | SeFlag.xyz;
+
+  /// When [body], seen from the Sun, next reaches [longitude] from [jdEt], or
+  /// last did when [backward] (`swe_helio_cross`). [flags] as for [crossing].
+  double helioCrossing(int body, double longitude, double jdEt, int flags, {bool backward = false}) {
+    if (body == SeBody.sun || body < 0 || body >= 10 && body <= 13 || body == 21 || body == 22) {
+      throw EphemerisException('body $body has no orbit about the Sun');
+    }
+    final f = flags & ~(_shape | SeFlag.baryctr | SeFlag.topoctr) | SeFlag.helctr;
+    double g(double jd) => norm360(calc(jd, body, f).longitude - longitude);
+    var a = jdEt, ga = g(a);
+    if (ga == 0) return a;
+    for (var i = 0; i < AngleSearch.maxSteps; i++) {
+      // About 20° on, but less where a long orbit falls towards the Sun.
+      final c = calc(a, body, f | SeFlag.speed);
+      final step = math.min(20 / c.longitudeSpeed.abs(), 0.3 * c.distance / c.distanceSpeed.abs());
+      final b = backward ? a - step : a + step, gb = g(b);
+      if (gb == 0 || ga > 240 && gb < 120 || ga < 120 && gb > 240) {
+        return AngleSearch._refine((jd) => _signed(calc(jd, body, f).longitude - longitude), a, b, 1e-8);
+      }
+      a = b;
+      ga = gb;
+    }
+    throw CrossingNotFound('body $body did not reach $longitude from $jdEt');
   }
 
   /// When the Moon next crosses the ecliptic from [jdEt] (last did, when
@@ -152,7 +182,7 @@ extension Crossings on Ephemeris {
   /// (ascending node). `swe_mooncross_node`.
   ({double jdEt, double longitude, bool ascending}) moonNodeCrossing(double jdEt, int flags, {bool backward = false}) {
     if (flags & SeFlag.equatorial != 0) throw ArgumentError('moonNodeCrossing needs ecliptic coordinates');
-    final f = flags & ~SeFlag.speed;
+    final f = flags & ~_shape;
     double lat(double jd) => calc(jd, 1, f).latitude;
     final step = backward ? -1.0 : 1.0;
     var a = jdEt, la = lat(a);

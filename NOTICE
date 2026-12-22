@@ -16,7 +16,10 @@ This product includes software and data from third parties:
   from Stephenson, Morrison & Hohenkerk (2016, 2020 addendum).
 
 - Planetary and lunar ephemerides JPL DE442 and DE441, NASA Jet Propulsion
-  Laboratory (public domain), re-fitted into packs/ and assets/vje/.
+  Laboratory (public domain), re-fitted into packs/ and assets/vje/; the
+  small-body kernel SB441-N16 and orbits from JPL Horizons (public domain),
+  re-fitted into packs/small/ and assets/vje/small_bundled.vje, and
+  test/data/eros.bsp.
 
 - Earth orientation data from the International Earth Rotation and Reference
   Systems Service (IERS).

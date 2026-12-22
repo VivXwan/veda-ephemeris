@@ -1,0 +1,195 @@
+{
+ "format": "VJE1",
+ "packs": [
+  {
+   "file": "small_main_m10.vje",
+   "startJd": -1200039.0,
+   "endJd": -866215.0,
+   "fromYear": -7997.5,
+   "toYear": -7083.5,
+   "source": "DE441",
+   "bytes": 391697,
+   "sha256": "39ae2134846e64893b21dbaea1d9bc881eab9fca5725279d3a0922a75bc12e64"
+  },
+  {
+   "file": "small_main_m09.vje",
+   "startJd": -866215.0,
+   "endJd": -497575.0,
+   "fromYear": -7083.5,
+   "toYear": -6074.3,
+   "source": "DE441",
+   "bytes": 434206,
+   "sha256": "9375d9981ce62ceb77785abaed5a54a0a72e4ba3beae8cafd66399caa1d980d2"
+  },
+  {
+   "file": "small_main_m08.vje",
+   "startJd": -497575.0,
+   "endJd": -128935.0,
+   "fromYear": -6074.3,
+   "toYear": -5065.0,
+   "source": "DE441",
+   "bytes": 437697,
+   "sha256": "7e90b738d7135f8f1b956b6b4e05fd8c35a004d09e727333d3f18869677b548f"
+  },
+  {
+   "file": "small_main_m07.vje",
+   "startJd": -128935.0,
+   "endJd": 239705.0,
+   "fromYear": -5065.0,
+   "toYear": -4055.7,
+   "source": "DE441",
+   "bytes": 442311,
+   "sha256": "f3c6550506eb6c4aaf4b85ddbf4c9276dbc61e8cc09819aabc4f6e09625c576d"
+  },
+  {
+   "file": "small_main_m06.vje",
+   "startJd": 239705.0,
+   "endJd": 608345.0,
+   "fromYear": -4055.7,
+   "toYear": -3046.4,
+   "source": "DE441",
+   "bytes": 446068,
+   "sha256": "89ed19db4f617f3be0d5ae051b23e4bfb1cd289a4b36f440c74ac4b9de3cdda2"
+  },
+  {
+   "file": "small_main_m05.vje",
+   "startJd": 608345.0,
+   "endJd": 976985.0,
+   "fromYear": -3046.4,
+   "toYear": -2037.1,
+   "source": "DE441",
+   "bytes": 447559,
+   "sha256": "5032ed38cf0f6d9e4ff7193719f62f5320a7189f3a074d05b060a5d0d0d654c4"
+  },
+  {
+   "file": "small_pholus.vje",
+   "startJd": 641113.0,
+   "endJd": 3557465.0,
+   "fromYear": -2956.7,
+   "toYear": 5027.8,
+   "source": "DE441",
+   "bytes": 575589,
+   "sha256": "a1e64125f48fff400b23ea457415321898e70cc5eb90bdf5ac2235d6886e0860"
+  },
+  {
+   "file": "small_main_m04.vje",
+   "startJd": 976985.0,
+   "endJd": 1345625.0,
+   "fromYear": -2037.1,
+   "toYear": -1027.8,
+   "source": "DE441",
+   "bytes": 444937,
+   "sha256": "09587f3809be06bd031aaa90beca499f5056a7e5d74c3e0aebeb6b832b1bdd54"
+  },
+  {
+   "file": "small_main_m03.vje",
+   "startJd": 1345625.0,
+   "endJd": 1714265.0,
+   "fromYear": -1027.8,
+   "toYear": -18.6,
+   "source": "DE441",
+   "bytes": 440670,
+   "sha256": "64a8cee0fa25eac39f34721e223b8c409942d51bba50c22f5b5bb59d2787e094"
+  },
+  {
+   "file": "small_main_m02.vje",
+   "startJd": 1714265.0,
+   "endJd": 2082905.0,
+   "fromYear": -18.6,
+   "toYear": 990.7,
+   "source": "DE441",
+   "bytes": 435874,
+   "sha256": "bec63d7b8efbd3e5a66b0f400d10824d0bd460642a073f33c83f988b8375117a"
+  },
+  {
+   "file": "small_chiron.vje",
+   "startJd": 1968217.0,
+   "endJd": 3419225.0,
+   "fromYear": 676.7,
+   "toYear": 4649.4,
+   "source": "DE441",
+   "bytes": 302902,
+   "sha256": "54a3748b39090aa5a75d0b735f3589282f05a4d75edea9bde30b4ef301acb8b2"
+  },
+  {
+   "file": "small_main_m01.vje",
+   "startJd": 2082905.0,
+   "endJd": 2451545.0,
+   "fromYear": 990.7,
+   "toYear": 2000.0,
+   "source": "DE441",
+   "bytes": 432856,
+   "sha256": "d7f91e2083779cb9a62c3e9074aa1b2b733ff2ff1939c8efe85f9c42c8a11c8a"
+  },
+  {
+   "file": "small_main_p00.vje",
+   "startJd": 2451545.0,
+   "endJd": 2820185.0,
+   "fromYear": 2000.0,
+   "toYear": 3009.3,
+   "source": "DE441",
+   "bytes": 431285,
+   "sha256": "374d09f6b101129b12908545c888a588ea2cc68aab49c08242c9de0804926fb6"
+  },
+  {
+   "file": "small_main_p01.vje",
+   "startJd": 2820185.0,
+   "endJd": 3188825.0,
+   "fromYear": 3009.3,
+   "toYear": 4018.6,
+   "source": "DE441",
+   "bytes": 429937,
+   "sha256": "bb206d07f1e98674f632e458be8be05d70dc3ff5ad58ee44795731a1df225b43"
+  },
+  {
+   "file": "small_main_p02.vje",
+   "startJd": 3188825.0,
+   "endJd": 3557465.0,
+   "fromYear": 4018.6,
+   "toYear": 5027.8,
+   "source": "DE441",
+   "bytes": 429240,
+   "sha256": "9539e0efde23c9b296938548ec1c937b9197a0b9df44a6102fd558083acd828e"
+  },
+  {
+   "file": "small_main_p03.vje",
+   "startJd": 3557465.0,
+   "endJd": 3926105.0,
+   "fromYear": 5027.8,
+   "toYear": 6037.1,
+   "source": "DE441",
+   "bytes": 429576,
+   "sha256": "f90a82a9cefe095f85bc7819eeb7628fa73a6993890a8b8f67419f5ba871dd91"
+  },
+  {
+   "file": "small_main_p04.vje",
+   "startJd": 3926105.0,
+   "endJd": 4294745.0,
+   "fromYear": 6037.1,
+   "toYear": 7046.4,
+   "source": "DE441",
+   "bytes": 431837,
+   "sha256": "8432b351a2ae855ed4b806a67cba3ee5418854584142c0a1b9f23e00bce66bd4"
+  },
+  {
+   "file": "small_main_p05.vje",
+   "startJd": 4294745.0,
+   "endJd": 4663385.0,
+   "fromYear": 7046.4,
+   "toYear": 8055.7,
+   "source": "DE441",
+   "bytes": 435766,
+   "sha256": "047c6cdcdebc1335d1de5c64c07170d8e62943244a4601e7bf87ab7ad448eed0"
+  },
+  {
+   "file": "small_main_p06.vje",
+   "startJd": 4663385.0,
+   "endJd": 5007449.0,
+   "fromYear": 8055.7,
+   "toYear": 8997.7,
+   "source": "DE441",
+   "bytes": 410511,
+   "sha256": "eaf3fc1277875a8f7dd7fa2e67c7717277f41fbfa38917e9281a72138e218a21"
+  }
+ ]
+}

@@ -49,7 +49,12 @@ bool _behind(double asc, double mc) => _n360(asc - mc) > 180;
 
 /// Cusps 1..12 (index 0 unused) and (asc, mc, armc, vertex, equatorial
 /// ascendant).
-({List<double> cusps, List<double> ascmc}) computeHouses(double armc, double lat, double eps, String hsys) {
+///
+/// [sunDec] is the Sun's declination, needed by the Sunshine systems (I, i).
+/// Gauquelin sectors (G) give 36 cusps, counted clockwise.
+({List<double> cusps, List<double> ascmc}) computeHouses(double armc, double lat, double eps, String hsys,
+    {double? sunDec}) {
+  if (hsys == 'G') return _gauquelin(armc, lat, eps);
   var mc = _onHourCircle(armc, eps);
   var asc = _ascendantLike(armc + 90, lat, eps);
   final polar = lat.abs() >= 90 - eps;
@@ -88,9 +93,96 @@ bool _behind(double asc, double mc) => _n360(asc - mc) > 180;
     }
   }
 
+  // Some systems place all twelve cusps themselves.
+  var complete = false;
+
   switch (hsys) {
     case 'O':
       porphyry();
+    case 'F': // Carter: equal steps in right ascension from the Ascendant's.
+      final ra = _rightAscension(asc, eps);
+      for (var k = 1; k <= 12; k++) {
+        cusps[k] = k == 1 ? asc : _onHourCircle(ra + 30 * (k - 1), eps);
+      }
+      complete = true;
+    case 'M': // Morinus: equal steps on the equator, carried along circles of longitude.
+      for (var k = 1; k <= 12; k++) {
+        final r = (armc + 60 + 30 * k) * _d2r;
+        cusps[k] = _n360(math.atan2(math.sin(r) * math.cos(eps * _d2r), math.cos(r)) / _d2r);
+      }
+      complete = true;
+    case 'H': // Horizontal: the horizon divided, vertical circles.
+      final h = _Sky(armc, lat, eps);
+      for (final (k, a) in [(11, 30.0), (12, 60.0), (1, 90.0), (2, 120.0), (3, 150.0), (10, 0.0)]) {
+        final v = [
+          // From the south, or in the southern hemisphere from the north.
+          for (var i = 0; i < 3; i++) (lat < 0 ? 1 : -1) * math.cos(a * _d2r) * h.north[i] + math.sin(a * _d2r) * h.east[i],
+        ];
+        cusps[k] = h.meet(h.zenith, v);
+      }
+    case 'L': // Pullen SD: a sine wave added to the houses of a quadrant.
+      final q1 = _n360(asc - mc), q2 = 180 - q1;
+      double side(double q) => q < 30 ? q / 2 : 30 + (q - 90) / 4;
+      cusps[11] = _n360(mc + side(q1));
+      cusps[12] = _n360(asc - side(q1));
+      cusps[2] = _n360(asc + side(q2));
+      cusps[3] = _n360(mc + 180 - side(q2));
+    case 'Q': // Pullen SR: the houses in the ratios r, 1, r and r³, r⁴, r³.
+      final q1 = _n360(asc - mc), q = math.min(q1, 180 - q1);
+      var lo = 1.0, hi = 2.0;
+      double g(double r) => q * (2 * r * r * r + r * r * r * r) - (180 - q) * (2 * r + 1);
+      while (g(hi) < 0 && hi < 1e6) {
+        hi *= 2;
+      }
+      for (var i = 0; i < 100; i++) {
+        final m = (lo + hi) / 2;
+        g(m) < 0 ? lo = m : hi = m;
+      }
+      final x = q / (2 * lo + 1), small = lo * x, large = lo * lo * lo * x;
+      final (a, b) = q1 <= 90 ? (small, large) : (large, small);
+      cusps[11] = _n360(mc + a);
+      cusps[12] = _n360(asc - a);
+      cusps[2] = _n360(asc + b);
+      cusps[3] = _n360(mc + 180 - b);
+    case 'U': // Krusinski: the circle Ascendant–zenith divided, hour circles.
+      final h = _Sky(armc, lat, eps), a = h.ecliptic(asc);
+      for (final (k, t) in [(11, 60.0), (12, 30.0), (2, -30.0), (3, -60.0)]) {
+        final p = [for (var i = 0; i < 3; i++) math.cos(t * _d2r) * a[i] + math.sin(t * _d2r) * h.zenith[i]];
+        cusps[k] = _onHourCircle(math.atan2(p[1], p[0]) / _d2r, eps);
+      }
+    case 'J': // Savard A: prime-vertical points whose declinations trisect the latitude.
+      final h = _Sky(armc, lat, eps), f = lat * _d2r;
+      for (final (k, n, up) in [(11, 2, 1), (12, 1, 1), (2, 1, -1), (3, 2, -1)]) {
+        final x = lat.abs() < 1e-9 ? n / 3 : math.sin(f * n / 3) / math.sin(f);
+        final v = [for (var i = 0; i < 3; i++) up * x * h.zenith[i] + math.sqrt(1 - x * x) * h.east[i]];
+        cusps[k] = h.meet(h.north, v);
+      }
+    case 'Y' || 'I' || 'i': // APC: the Ascendant's parallel; Sunshine: the Sun's.
+      if (hsys != 'Y' && sunDec == null) throw ArgumentError('the Sunshine houses need the Sun\'s declination');
+      final dec = hsys == 'Y' ? _declination(asc, eps) : sunDec!;
+      final h = _Sky(armc, lat, eps);
+      final d = _dsa(dec, lat) ?? (dec * lat > 0 ? 180.0 : 0.0);
+      for (var k = 1; k <= 12; k++) {
+        if (k == 1 || k == 4 || k == 7 || k == 10) continue;
+        // Steps of a third of the semi-arc from the MC eastwards.
+        final n = (k + 2) % 12; // 10 → 0, 11 → 1, …
+        final md = switch (n) {
+          1 || 2 => d * n / 3,
+          4 || 5 => d + (180 - d) * (n - 3) / 3,
+          7 || 8 => 180 + (180 - d) * (n - 6) / 3,
+          _ => 360 - d * (12 - n) / 3,
+        };
+        cusps[k] = h.meet(h.north, h.equatorial(armc + md, dec));
+      }
+      cusps[4] = _n360(mc + 180);
+      cusps[7] = _n360(asc + 180);
+      // Without a day (or a night) its cusps fall together on the meridian.
+      if (d == 0 || d == 180) {
+        for (final k in d == 0 ? const [8, 9, 11, 12] : const [2, 3, 5, 6]) {
+          cusps[k] = _n360(mc + (d == 0 ? 0 : 180) + (flipped ? 180 : 0));
+        }
+      }
+      complete = true;
     case 'E' || 'A': // Equal from the Ascendant.
       equalFrom(asc);
     case 'D': // Equal from the MC (house 10 starts at the MC).
@@ -178,18 +270,123 @@ bool _behind(double asc, double mc) => _n360(asc - mc) > 180;
     default:
       throw ArgumentError.value(hsys, 'hsys');
   }
-  if (flipped && (hsys == 'R' || hsys == 'C' || hsys == 'T')) {
-    mc = _n360(mc + 180);
-    // _campanus already gives the right end of its intermediate cusps.
-    for (final k in hsys == 'C' ? [10] : [10, 11, 12, 2, 3]) {
+  if (flipped) {
+    // Constructions on the sky already give the right end of their
+    // intermediate cusps; the others turn with the MC.
+    final turn = switch (hsys) {
+      'R' || 'T' => const [10, 11, 12, 2, 3],
+      'C' || 'J' => const [10],
+      'Y' || 'I' => const [4, 10],
+      'i' => const [2, 3, 5, 6, 8, 9, 11, 12],
+      _ => const <int>[],
+    };
+    for (final k in turn) {
       cusps[k] = _n360(cusps[k] + 180);
     }
+    if (turn.contains(10)) mc = _n360(mc + 180);
   }
-  opposite();
+  if (!complete) opposite();
+  return (cusps: cusps, ascmc: _angles(asc, mc, armc, lat, eps));
+}
 
-  final vertex = _ascendantLike(armc - 90, 90 - lat.abs() * (lat < 0 ? -1 : 1), eps);
-  final eqAsc = _onHourCircle(armc + 90, eps);
-  return (cusps: cusps, ascmc: [asc, mc, armc, vertex, eqAsc, 0, 0, 0, 0, 0]);
+/// Ascendant, MC, ARMC, vertex, equatorial ascendant, co-ascendant (Koch),
+/// co-ascendant (Munkasey), polar ascendant (Munkasey).
+List<double> _angles(double asc, double mc, double armc, double lat, double eps) {
+  final co = lat < 0 ? -90 - lat : 90 - lat;
+  final polar = _ascendantLike(armc - 90, lat, eps);
+  // The vertex is the western one of the prime vertical's two crossings.
+  var vertex = _ascendantLike(armc - 90, co, eps);
+  final h = _Sky(armc, lat, eps);
+  if (_Sky._dot(h.ecliptic(vertex), h.east) > 0) vertex = _n360(vertex + 180);
+  return [
+    asc,
+    mc,
+    armc,
+    vertex,
+    _onHourCircle(armc + 90, eps),
+    _n360(polar + 180),
+    _ascendantLike(armc + 90, co, eps),
+    polar,
+    0,
+    0,
+  ];
+}
+
+/// Directions of the observer's sky in the equator-of-date frame.
+final class _Sky {
+  _Sky(double armc, double lat, double eps)
+      : _e = eps * _d2r,
+        zenith = [
+          math.cos(lat * _d2r) * math.cos(armc * _d2r),
+          math.cos(lat * _d2r) * math.sin(armc * _d2r),
+          math.sin(lat * _d2r),
+        ],
+        east = [-math.sin(armc * _d2r), math.cos(armc * _d2r), 0.0],
+        north = [
+          -math.sin(lat * _d2r) * math.cos(armc * _d2r),
+          -math.sin(lat * _d2r) * math.sin(armc * _d2r),
+          math.cos(lat * _d2r),
+        ];
+
+  final double _e;
+  final List<double> zenith, east, north;
+
+  static List<double> _cross(List<double> a, List<double> b) =>
+      [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  static double _dot(List<double> a, List<double> b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+  List<double> equatorial(double ra, double dec) => [
+        math.cos(dec * _d2r) * math.cos(ra * _d2r),
+        math.cos(dec * _d2r) * math.sin(ra * _d2r),
+        math.sin(dec * _d2r),
+      ];
+
+  List<double> ecliptic(double lon) =>
+      [math.cos(lon * _d2r), math.sin(lon * _d2r) * math.cos(_e), math.sin(lon * _d2r) * math.sin(_e)];
+
+  /// Where the half circle from [axis] through [v] to the opposite of [axis]
+  /// meets the ecliptic.
+  double meet(List<double> axis, List<double> v) {
+    var p = _cross([0.0, -math.sin(_e), math.cos(_e)], _cross(axis, v));
+    final along = _dot(axis, v);
+    final side = [for (var i = 0; i < 3; i++) v[i] - along * axis[i]];
+    if (_dot(p, side) < 0) p = [-p[0], -p[1], -p[2]];
+    return _n360(math.atan2(p[1] * math.cos(_e) + p[2] * math.sin(_e), p[0]) / _d2r);
+  }
+}
+
+/// The 36 Gauquelin sectors: Placidus' semi-arcs in ninths, clockwise from
+/// the Ascendant (10: MC, 19: Descendant, 28: IC). Inside the polar circles
+/// each quadrant is divided evenly on the ecliptic instead.
+({List<double> cusps, List<double> ascmc}) _gauquelin(double armc, double lat, double eps) {
+  final base = computeHouses(armc, lat, eps, 'O');
+  final asc = base.ascmc[0], mc = base.ascmc[1];
+  final c = List<double>.filled(37, 0);
+  final polar = lat.abs() >= 90 - eps;
+  double solve(int n, bool above) {
+    // n ninths of the semi-arc from the meridian, on the eastern side.
+    var lon = _onHourCircle(armc + (above ? n * 10 : 180 - n * 10), eps);
+    for (var i = 0; i < 200; i++) {
+      final d = _dsa(_declination(lon, eps), lat)!;
+      final next = _onHourCircle(above ? armc + n / 9 * d : armc + 180 - n / 9 * (180 - d), eps);
+      final diff = (next - lon + 540) % 360 - 180;
+      lon = next;
+      if (diff.abs() < 1e-11) break;
+    }
+    return lon;
+  }
+
+  final q1 = _n360(asc - mc), q2 = 180 - q1;
+  for (var n = 0; n <= 9; n++) {
+    // Above, from the Ascendant (sector 1) to the MC (10).
+    c[1 + n] = n == 0 ? asc : (n == 9 ? mc : (polar ? _n360(asc - q1 * n / 9) : solve(9 - n, true)));
+    // Below, from the IC (28) to the Ascendant (37 = 1).
+    if (n < 9) c[28 + n] = n == 0 ? _n360(mc + 180) : (polar ? _n360(asc + q2 * (9 - n) / 9) : solve(n, false));
+  }
+  for (var k = 11; k <= 27; k++) {
+    c[k] = _n360(c[k > 18 ? k - 18 : k + 18] + 180);
+  }
+  return (cusps: c, ascmc: base.ascmc);
 }
 
 /// Campanus cusp: the ecliptic meets the great circle through the north
@@ -217,7 +414,7 @@ double rightAscensionOf(double lon, double eps) => _rightAscension(lon, eps);
 /// point at ecliptic longitude [lon] and latitude [beta]. The quadrant
 /// systems place the body itself (its latitude counts); Porphyry, Sripati
 /// and the equal types use the longitude alone.
-double computeHousePos(double armc, double lat, double eps, String hsys, double lon, double beta) {
+double computeHousePos(double armc, double lat, double eps, String hsys, double lon, double beta, {double? sunDec}) {
   final l = lon * _d2r, b = beta * _d2r, e = eps * _d2r, f = lat * _d2r;
   final x0 = math.cos(b) * math.cos(l);
   final y0 = math.cos(b) * math.sin(l) * math.cos(e) - math.sin(b) * math.sin(e);
@@ -236,12 +433,16 @@ double computeHousePos(double armc, double lat, double eps, String hsys, double 
   // 180 − d) each stretched to 90.
   double bySemiArc(double m, double d) {
     final s = m > 180 ? m - 360 : m, a = s.abs();
-    final x = a <= d ? a / d * 90 : 90 + (a - d) / (180 - d) * 90;
+    final x = a <= d ? (d == 0 ? 90.0 : a / d * 90) : 90 + (a - d) / (180 - d) * 90;
     return s < 0 ? -x : x;
   }
 
+  // The body's own semi-arc, stretched. A body that never sets (rises) is
+  // taken to do so at its lower (upper) culmination, after O. Ludwig.
+  double ownArc() => bySemiArc(md, _dsa(dec, lat) ?? (dec * lat > 0 ? 180 : 0));
+
   double byLongitude() {
-    final c = computeHouses(armc, lat, eps, hsys).cusps;
+    final c = computeHouses(armc, lat, eps, hsys, sunDec: sunDec).cusps;
     for (var k = 1; k <= 12; k++) {
       final width = _n360(c[k == 12 ? 1 : k + 1] - c[k]), into = _n360(lon - c[k]);
       if (into < width) return k + into / width;
@@ -259,9 +460,51 @@ double computeHousePos(double armc, double lat, double eps, String hsys, double 
       // Campanus counts on the prime vertical, Regiomontanus on the equator.
       return fromMc(math.atan2(hsys == 'C' ? east : east * math.cos(f), zenith) / _d2r);
     case 'P': // The body's own semi-arc.
-      final d = _dsa(dec, lat);
-      if (d == null) throw ArgumentError('no Placidus house position: the point does not rise or set');
-      return fromMc(bySemiArc(md, d));
+      return fromMc(ownArc());
+    case 'G': // The same, in 36 sectors counted clockwise from the horizon.
+      final x = _n360(90 - ownArc()) / 10 + 1;
+      return x >= 37 ? 1 : x;
+    case 'F': // Right ascension from the Ascendant's.
+      final asc = computeHouses(armc, lat, eps, 'O').ascmc[0];
+      return fromMc(md + armc - _rightAscension(asc, eps) + 90);
+    case 'M': // Longitude of the equator point of the body's circle of longitude.
+      return fromMc(math.atan2(math.sin(l) / math.cos(e), math.cos(l)) / _d2r - armc);
+    case 'H': // Azimuth.
+      final m = md * _d2r, d = dec * _d2r;
+      final south = (math.cos(d) * math.cos(m) * math.sin(f) - math.sin(d) * math.cos(f)) * (lat < 0 ? -1 : 1);
+      return fromMc(math.atan2(math.cos(d) * math.sin(m), south) / _d2r);
+    case 'U': // The hour circle carries the body onto the Ascendant–zenith circle.
+      final h = _Sky(armc, lat, eps), a = h.ecliptic(computeHouses(armc, lat, eps, 'O').ascmc[0]);
+      final ra = (md + armc) * _d2r;
+      // cos t·a + sin t·zenith on the half circle of right ascension [ra].
+      double across(List<double> v) => v[1] * math.cos(ra) - v[0] * math.sin(ra);
+      double along(List<double> v) => v[0] * math.cos(ra) + v[1] * math.sin(ra);
+      var t = math.atan2(-across(a), across(h.zenith));
+      if (math.cos(t) * along(a) + math.sin(t) * along(h.zenith) < 0) t += math.pi;
+      return fromMc(90 - t / _d2r);
+    case 'Y' || 'I' || 'i': // The body's house circle, on the Ascendant's or the Sun's parallel.
+      if (hsys != 'Y' && sunDec == null) throw ArgumentError('the Sunshine houses need the Sun\'s declination');
+      final ref = hsys == 'Y' ? _declination(computeHouses(armc, lat, eps, 'O').ascmc[0], eps) : sunDec!;
+      final h = _Sky(armc, lat, eps);
+      final own = math.atan2(_Sky._dot([x0, y0, z0], h.east), _Sky._dot([x0, y0, z0], h.zenith));
+      // Where the half circle at [own] on the prime vertical cuts the parallel.
+      final u = math.cos(f) * math.sin(own), v = math.cos(own);
+      final k = math.tan(ref * _d2r) * math.sin(f) * math.sin(own) / math.sqrt(u * u + v * v);
+      if (k.abs() > 1) throw ArgumentError('no house position: the house circle misses the parallel');
+      final m = _n360((math.atan2(u, v) + math.asin(k)) / _d2r);
+      return fromMc(bySemiArc(m, _dsa(ref, lat) ?? (ref * lat > 0 ? 180 : 0)));
+    case 'J': // Between the house circles through north and south.
+      final h = _Sky(armc, lat, eps);
+      double angle(List<double> v) => _n360(math.atan2(_Sky._dot(v, h.east), _Sky._dot(v, h.zenith)) / _d2r);
+      final c = computeHouses(armc, lat, eps, hsys).cusps;
+      final own = angle([x0, y0, z0]);
+      // The circles stand at the cusps' own angles, on the prime vertical.
+      for (var k = 1; k <= 12; k++) {
+        final a = angle(h.ecliptic(c[k])), b = angle(h.ecliptic(c[k == 12 ? 1 : k + 1]));
+        final width = _n360(b - a), into = _n360(own - a);
+        if (into < width) return k + into / width;
+      }
+      return 1;
     case 'B': // The Ascendant's semi-arc.
       final asc = computeHouses(armc, lat, eps, 'O').ascmc[0];
       final d = _dsa(_declination(asc, eps), lat);

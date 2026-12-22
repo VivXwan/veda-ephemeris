@@ -91,7 +91,7 @@ void main() {
 
   test('unknown modes and bits are refused', () {
     expect(() => e.setSidMode(SeConst.sidmLahiri | SeConst.sidbitUserUt), throwsA(isA<EphemerisException>()));
-    expect(() => e.setSidMode(21), throwsA(isA<EphemerisException>()));
+    expect(() => e.setSidMode(47), throwsA(isA<EphemerisException>()));
   });
 
   test('solar-system plane: a user-defined mode reproduces Raman', () {
@@ -184,5 +184,12 @@ void main() {
     final bare = VjEphemeris(bundledStore());
     bare.setSidMode(SeConst.sidmTrueCitra);
     expect(() => bare.getAyanamsa(j2000), throwsA(isA<EphemerisException>()));
+  });
+
+  test('the option without precession offset is what this package does', () {
+    e.setSidMode(1);
+    final a = e.getAyanamsa(2451545);
+    e.setSidMode(1 | SeConst.sidbitNoPrecOffset);
+    expect(e.getAyanamsa(2451545), a);
   });
 }

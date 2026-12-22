@@ -73,7 +73,7 @@ void main() {
   });
 
   test('no answer near the poles, and unknown systems', () {
-    for (final h in ['P', 'K', 'T']) {
+    for (final h in ['K', 'T']) {
       expect(() => e.housePos(2433282.7, 66, geoLon, h, 63.8599096, 3.9188248), throwsArgumentError, reason: h);
     }
     expect(() => e.housePos(2460000.9, 66, geoLon, 'K', 43.9025533, 0.7146757), throwsArgumentError);

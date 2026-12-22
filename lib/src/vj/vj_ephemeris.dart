@@ -11,12 +11,16 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../ephemeris.dart';
+import '../horizon.dart' show findRiseTrans;
+import '../spk.dart';
 import '../vje.dart';
 import 'ayanamsa_modes.dart';
 import 'deltat.dart' as dt;
 import 'erfa.dart';
 import 'erfa.dart' as erfa show nutation;
+import 'fictitious.dart';
 import 'houses.dart';
+import 'orbits.dart';
 import 'reduce.dart';
 import 'stars.dart';
 
@@ -51,6 +55,10 @@ class VjEphemeris implements Ephemeris {
 
   final VjeStore store;
   late final Reducer _reducer = Reducer(store);
+
+  /// Offset of NAIF numbers in body numbers: comets and spacecraft.
+  static const int naifOffset = 100000000;
+
   /// Optional ΔT override (days) for a UT Julian day; tests use SE's.
   final double Function(double jdUt)? deltaTModel;
   GeoPos? _topo;
@@ -97,7 +105,41 @@ class VjEphemeris implements Ephemeris {
 
   /// ΔT in days: [deltaTModel] if given, else SMH 2016 + observations.
   @override
-  double deltaT(double jdUt) => (deltaTModel ?? dt.deltaTDays)(jdUt);
+  double deltaT(double jdUt) =>
+      _fixedDeltaT ??
+      deltaTModel?.call(jdUt) ??
+      dt.deltaTDays(jdUt) + dt.tidalCorrection(jdUt, _tidal - Ephemeris.publishedTidalAcceleration) / 86400;
+
+  double? _fixedDeltaT;
+  double _tidal = Ephemeris.publishedTidalAcceleration;
+
+  @override
+  double get tidalAcceleration => _tidal;
+
+  @override
+  void setTidalAcceleration(double? value) {
+    _tidal = value ?? Ephemeris.publishedTidalAcceleration;
+    _forgetDeltaT();
+  }
+
+  @override
+  void setDeltaT(double? days) {
+    _fixedDeltaT = days;
+    _forgetDeltaT();
+  }
+
+  void _forgetDeltaT() {
+    _stOffsets.clear();
+    _anchorJd = null;
+  }
+
+  @override
+  double siderealTime(double jdUt, {bool mean = false}) {
+    final (gast, eps) = _gastAndEps(jdUt);
+    if (!mean) return gast / 15;
+    final tt = jdUt + deltaT(jdUt);
+    return norm360(gast - (nutation(tt).$1 * math.cos(ltpObliquity(julianEpoch(tt))) + eect00(tt)) / dd2r) / 15;
+  }
 
   // ------------------------------------------------------------- positions
 
@@ -107,28 +149,72 @@ class VjEphemeris implements Ephemeris {
     _anchorJd = null;
   }
 
-  static const int _supportedFlags = SeFlag.swieph | SeFlag.truePos | SeFlag.noNut | SeFlag.speed |
-      SeFlag.noGDefl | SeFlag.noAberr | SeFlag.equatorial | SeFlag.topoctr | SeFlag.sidereal;
+  static const int _supportedFlags = SeFlag.swieph | SeFlag.helctr | SeFlag.truePos | SeFlag.j2000 | SeFlag.noNut |
+      SeFlag.speed | SeFlag.noGDefl | SeFlag.noAberr | SeFlag.equatorial | SeFlag.xyz | SeFlag.radians |
+      SeFlag.baryctr | SeFlag.topoctr | SeFlag.sidereal | SeFlag.icrs;
+
+  static void _checkFlags(int flags) {
+    final unsupported = flags & ~_supportedFlags;
+    if (unsupported != 0) throw EphemerisException('unsupported flags 0x${unsupported.toRadixString(16)}');
+    if (flags & SeFlag.helctr != 0 && flags & SeFlag.baryctr != 0) {
+      throw const EphemerisException('a place cannot be both heliocentric and barycentric');
+    }
+  }
+
+  static bool _isLunarPoint(int body) => (body >= 10 && body <= 13) || body == 21 || body == 22;
 
   @override
   CalcResult calc(double jdEt, int body, int flags) {
-    final unsupported = flags & ~_supportedFlags;
-    if (unsupported != 0) throw EphemerisException('unsupported flags 0x${unsupported.toRadixString(16)}');
+    _checkFlags(flags);
+    if (body == SeBody.eclNut) return CalcResult(_eclNut(jdEt), flags);
     if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
-    final p0 = _position(jdEt, body, flags);
-    if (flags & SeFlag.speed == 0) return CalcResult([p0.$1, p0.$2, p0.$3, 0, 0, 0], flags);
-    // The true node depends on the Moon's velocity, which steps very slightly
-    // where data segments join: a wider step keeps that out of its speed.
-    final h = switch (body) { 1 => 0.0005, 11 => 0.05, _ => 0.005 };
-    final pm = _position(jdEt - h, body, flags), pp = _position(jdEt + h, body, flags);
-    double wrap(double d) => d > 180 ? d - 360 : (d < -180 ? d + 360 : d);
+    // The osculating points depend on the Moon's velocity, which steps very
+    // slightly where data segments join: a wider step keeps that out.
+    final h = switch (body) { 1 => 0.0005, 11 || 13 => 0.05, _ => 0.005 };
+    return _result((jd) => _position(jd, body, flags), jdEt, flags, h);
+  }
+
+  @override
+  CalcResult calcFrom(double jdEt, int body, int center, int flags) {
+    _checkFlags(flags);
+    const other = SeFlag.helctr | SeFlag.baryctr | SeFlag.topoctr;
+    if (flags & other != 0) throw const EphemerisException('calcFrom takes no other centre in its flags');
+    if (_isLunarPoint(body) || _isLunarPoint(center)) throw const EphemerisException('calcFrom takes physical bodies');
+    if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
+    if (center == SeBody.earth) return calc(jdEt, body, flags);
+    final from = _stateOf(center);
+    return _result((jd) => _position(jd, body, flags, center: from), jdEt, flags, body == 1 || center == 1 ? 0.0005 : 0.005);
+  }
+
+  /// Obliquity and nutation (degrees).
+  static List<double> _eclNut(double jd) {
+    final eps = ltpObliquity(julianEpoch(jd));
+    final (dpsi, deps) = nutation(jd);
+    return [(eps + deps) / dd2r, eps / dd2r, dpsi / dd2r, deps / dd2r, 0, 0];
+  }
+
+  /// Six values from a place (degrees, AU) as a function of time: speeds by
+  /// central differences over ±[h] days, in the form [flags] ask for.
+  static CalcResult _result((double, double, double) Function(double jd) at, double jd, int flags, double h) {
+    final xyz = flags & SeFlag.xyz != 0;
+    final k = flags & SeFlag.radians != 0 && !xyz ? dd2r : 1.0;
+    List<double> form((double, double, double) p) {
+      if (!xyz) return [p.$1, p.$2, p.$3];
+      final l = p.$1 * dd2r, b = p.$2 * dd2r;
+      return [p.$3 * math.cos(b) * math.cos(l), p.$3 * math.cos(b) * math.sin(l), p.$3 * math.sin(b)];
+    }
+
+    final p0 = form(at(jd));
+    if (flags & SeFlag.speed == 0) return CalcResult([p0[0] * k, p0[1] * k, p0[2], 0, 0, 0], flags);
+    final pm = form(at(jd - h)), pp = form(at(jd + h));
+    double wrap(double d) => xyz ? d : (d > 180 ? d - 360 : (d < -180 ? d + 360 : d));
     return CalcResult([
-      p0.$1,
-      p0.$2,
-      p0.$3,
-      wrap(pp.$1 - pm.$1) / (2 * h),
-      (pp.$2 - pm.$2) / (2 * h),
-      (pp.$3 - pm.$3) / (2 * h),
+      p0[0] * k,
+      p0[1] * k,
+      p0[2],
+      wrap(pp[0] - pm[0]) / (2 * h) * k,
+      (pp[1] - pm[1]) / (2 * h) * k,
+      (pp[2] - pm[2]) / (2 * h),
     ], flags);
   }
 
@@ -143,36 +229,417 @@ class VjEphemeris implements Ephemeris {
         7 => VjTarget.uranus,
         8 => VjTarget.neptune,
         9 => VjTarget.pluto,
+        14 => VjTarget.earth,
         _ => throw EphemerisException('unsupported body $body'),
       };
 
-  /// (lon or RA, lat or dec, distance) in degrees and AU.
-  (double, double, double) _position(double jd, int body, int flags) {
-    final sidereal = flags & SeFlag.sidereal != 0;
+  final List<SpkKernel> _kernels = [];
+
+  /// Adds the bodies of a JPL kernel: numbered asteroids answer to 10000 +
+  /// number, planetary moons and planet centres to 9000 + their NAIF number
+  /// (9501 Io, 9599 Jupiter's own centre), as in the Swiss Ephemeris; any
+  /// other NAIF body n of a kernel to [naifOffset] + n.
+  void addKernel(SpkKernel kernel) => _kernels.add(kernel);
+
+  /// Adds or replaces a fictitious body; [body] is 40–999.
+  void defineFictitious(int body, FictitiousOrbit orbit) {
+    if (body < 40 || body > 999) throw ArgumentError.value(body, 'body', 'fictitious bodies are numbered 40 to 999');
+    _fictitious[body] = orbit;
+  }
+
+  final Map<int, FictitiousOrbit> _fictitious = {...fictitiousOrbits};
+
+  /// Asteroid numbers of the bodies that have numbers of their own.
+  static const Map<int, int> _ownNumbers = {10001: 17, 10002: 18, 10003: 19, 10004: 20, 12060: 15, 15145: 16, 144340: 9};
+
+  static const List<VjeBody> _smallBodies = [
+    VjeBody.chiron, VjeBody.pholus, VjeBody.ceres, VjeBody.pallas, VjeBody.juno, VjeBody.vesta, //
+  ];
+
+  /// The barycentric motion (AU, AU/day) of a NAIF body in the kernels.
+  ({Vec3 pos, Vec3 vel}) _kernelState(List<int> names, double tdb) {
+    for (final k in _kernels.reversed) {
+      for (final n in names) {
+        final s = k.find(n, tdb);
+        if (s == null) continue;
+        final r = k.state(s, tdb), c = _naifState(s.center, tdb);
+        return (
+          pos: [for (var i = 0; i < 3; i++) r.pos[i] / auKm + c.pos[i]],
+          vel: [for (var i = 0; i < 3; i++) r.vel[i] / auKm + c.vel[i]],
+        );
+      }
+    }
+    throw EphemerisException('no kernel has body ${names.first} at JD $tdb (TDB)');
+  }
+
+  ({Vec3 pos, Vec3 vel}) _naifState(int naif, double tdb) => switch (naif) {
+        0 => _atBarycentre(tdb),
+        10 => _reducer.barycentric(VjTarget.sun, tdb),
+        3 => _reducer.earthMoonBarycentre(tdb),
+        399 => _reducer.barycentric(VjTarget.earth, tdb),
+        1 => _reducer.barycentric(VjTarget.mercury, tdb),
+        2 => _reducer.barycentric(VjTarget.venus, tdb),
+        >= 4 && <= 9 => _reducer.barycentric(_target(naif), tdb),
+        _ => _kernelState([naif], tdb),
+      };
+
+  /// The barycentric motion of a physical or fictitious body.
+  StateAt _stateOf(int number) {
+    final body = _ownNumbers[number] ?? number;
+    if (body >= 15 && body <= 20) return (tdb) => _reducer.smallBody(_smallBodies[body - 15], tdb);
+    if (body >= naifOffset) return (tdb) => _kernelState([body - naifOffset], tdb);
+    if (body > 10000) return (tdb) => _kernelState([20000000 + body - 10000, 2000000 + body - 10000], tdb);
+    if (body > 9000 && body < 10000) return (tdb) => _kernelState([body - 9000], tdb);
+    final orbit = _fictitious[body];
+    if (orbit != null) {
+      final about = orbit.geocentric ? VjTarget.earth : VjTarget.sun;
+      return (tdb) {
+        final c = _reducer.barycentric(about, tdb), p = orbit.position(tdb);
+        const h = 0.01;
+        final a = orbit.position(tdb - h), b = orbit.position(tdb + h);
+        return (
+          pos: [for (var i = 0; i < 3; i++) p[i] + c.pos[i]],
+          vel: [for (var i = 0; i < 3; i++) (b[i] - a[i]) / (2 * h) + c.vel[i]],
+        );
+      };
+    }
+    final t = _target(body);
+    return (tdb) => _reducer.barycentric(t, tdb);
+  }
+
+  static ({Vec3 pos, Vec3 vel}) _atBarycentre(double _) => (pos: const [0.0, 0.0, 0.0], vel: const [0.0, 0.0, 0.0]);
+
+  /// The corrections and output frame [flags] ask for (ignoring the
+  /// sidereal zodiac, which starts from the mean equinox).
+  static Corrections _corrections(int flags, {bool sunCentred = false}) {
+    final geometric = flags & SeFlag.truePos != 0;
     final equatorial = flags & SeFlag.equatorial != 0;
-    // Sidereal output is measured from the mean equinox (no nutation).
-    final nutation = flags & SeFlag.noNut == 0 && !sidereal;
+    return Corrections(
+      lightTime: !geometric,
+      deflection: !geometric && !sunCentred && flags & SeFlag.noGDefl == 0,
+      aberration: !geometric && !sunCentred && flags & SeFlag.noAberr == 0,
+      nutation: flags & (SeFlag.noNut | SeFlag.sidereal | SeFlag.j2000) == 0,
+      frame: flags & SeFlag.j2000 != 0
+          ? (equatorial ? Frame.equatorJ2000 : Frame.eclipticJ2000)
+          : (equatorial ? Frame.equatorOfDate : Frame.eclipticOfDate),
+      bias: flags & SeFlag.icrs == 0,
+    );
+  }
+
+  static (double, double, double) _polar(Vec3 v) {
+    final r = mod(v);
+    if (r == 0) return (0, 0, 0);
+    return (norm360(math.atan2(v[1], v[0]) / dd2r), math.asin((v[2] / r).clamp(-1.0, 1.0)) / dd2r, r);
+  }
+
+  /// (lon or RA, lat or dec, distance) in degrees and AU.
+  (double, double, double) _position(double jd, int body, int flags, {StateAt? center}) {
+    final sidereal = flags & SeFlag.sidereal != 0;
+    final offEarth = flags & (SeFlag.helctr | SeFlag.baryctr) != 0;
     final (double, double, double) p;
-    if (body == 10 || body == 11 || body == 12) {
-      final n = body == 12 ? _meanApogee(jd, nutation) : _node(jd, body == 11, nutation);
-      p = equatorial ? _eclipticToEquatorial(jd, n, nutation) : n;
+    if (_isLunarPoint(body)) {
+      if (offEarth) return (0, 0, 0);
+      p = _lunarPointPlace(jd, body, flags);
     } else {
-      final geometric = flags & SeFlag.truePos != 0;
-      final c = Corrections(
-        lightTime: !geometric,
-        deflection: !geometric && flags & SeFlag.noGDefl == 0,
-        aberration: !geometric && flags & SeFlag.noAberr == 0,
-        nutation: nutation,
-        frame: equatorial ? Frame.equatorOfDate : Frame.eclipticOfDate,
-      );
-      final (obs, obsVel) = flags & SeFlag.topoctr != 0 ? _observer(jd) : (null, null);
-      final pl = _reducer.place(_target(body), jd, c, observer: obs, observerVel: obsVel);
-      p = (pl.lon, pl.lat, pl.dist);
+      final c = _corrections(flags, sunCentred: offEarth);
+      final (obs, obsVel) = flags & SeFlag.topoctr != 0 && !offEarth && center == null ? _observer(jd) : (null, null);
+      if (body == SeBody.earth && !offEarth && center == null) return (0, 0, 0);
+      p = _polar(_reducer.vectorOf(_stateOf(body), jd, c,
+          isSun: body == SeBody.sun,
+          center: center ??
+              (flags & SeFlag.helctr != 0
+                  ? _stateOf(SeBody.sun)
+                  : (flags & SeFlag.baryctr != 0 ? _atBarycentre : null)),
+          observer: obs,
+          observerVel: obsVel));
+      if (p.$3 == 0) return p;
+    }
+    return sidereal ? _toSidereal(jd, p, flags) : p;
+  }
+
+  /// A place in the frame of [flags] (mean equinox) → the sidereal zodiac.
+  (double, double, double) _toSidereal(double jd, (double, double, double) p, int flags) {
+    final equatorial = flags & SeFlag.equatorial != 0, j2000 = flags & SeFlag.j2000 != 0;
+    if (_projected) {
+      final c = _corrections(flags);
+      final icrs = _reducer.fromFrame(_vec(p), jd, c);
+      if (equatorial) return _ssy ? p : _onEpochEquator(icrs);
+      return _onPlane(jd, icrs);
     }
     // Equatorial output ignores the sidereal zodiac (mean equator of date).
-    if (!sidereal || equatorial) return p;
-    if (_projected) return _onPlane(jd, _eclipticOfDateToIcrs(jd, p));
+    if (equatorial) return p;
+    if (j2000) {
+      // Longitudes from the J2000 equinox: take off the precession since.
+      return (norm360(p.$1 - getAyanamsa(jd) + precessionOnEclipticOf(dj00, jd)), p.$2, p.$3);
+    }
     return (norm360(p.$1 - getAyanamsa(jd)), p.$2, p.$3);
+  }
+
+  static Vec3 _vec((double, double, double) p) {
+    final l = p.$1 * dd2r, b = p.$2 * dd2r;
+    return [p.$3 * math.cos(b) * math.cos(l), p.$3 * math.cos(b) * math.sin(l), p.$3 * math.sin(b)];
+  }
+
+  /// A lunar node or apsis in the frame of [flags].
+  (double, double, double) _lunarPointPlace(double jd, int body, int flags) {
+    final c = _corrections(flags);
+    final geometric = flags & SeFlag.truePos != 0;
+    // Mean ecliptic of date.
+    final (double, double, double) n;
+    if (body == 10) {
+      n = _node(jd, false, false);
+    } else if (body == 12) {
+      n = _meanApogee(jd, false);
+    } else if (body == 21 || body == 22) {
+      final a = naturalApsis(jd, apogee: body == 21);
+      n = (norm360(a.lon), a.lat, a.dist / auKm);
+    } else {
+      // Osculating points of the orbit seen now: one light time back.
+      final t = geometric ? jd : jd - meanMoonDistanceAu / cAuPerDay;
+      final o = _lunarOrbit(t);
+      n = _polar(body == 11 ? o.ascendingNode : o.apoapsis);
+    }
+    if (flags & (SeFlag.j2000 | SeFlag.icrs) == 0) {
+      final dpsi = c.nutation ? nutation(jd).$1 / dd2r : 0.0;
+      final p = (norm360(n.$1 + dpsi), n.$2, n.$3);
+      return flags & SeFlag.equatorial != 0 ? _eclipticToEquatorial(jd, p, c.nutation) : p;
+    }
+    return _polar(_reducer.toFrame(_eclipticOfDateToIcrs(jd, n), jd, c));
+  }
+
+  /// The Moon's osculating orbit about the Earth, on the mean ecliptic of
+  /// date.
+  KeplerOrbit _lunarOrbit(double jd) {
+    final moon = _reducer.geocentricMoon(jd), m = _icrsToEclipticOfDate(jd);
+    return KeplerOrbit.fromState(mxv(m, moon.pos), mxv(m, moon.vel), gmEarthMoon);
+  }
+
+  static Mat3 _icrsToEclipticOfDate(double jd) {
+    final epj = julianEpoch(jd);
+    return mxm(rx(ltpObliquity(epj)), ltpb(epj));
+  }
+
+  // -------------------------------------------------------------- orbits
+
+  /// Heliocentric (or barycentric) state in the frame of [m] (from ICRS);
+  /// for the Earth, of the Earth–Moon barycentre.
+  ({Vec3 pos, Vec3 vel}) _orbitState(double jd, int body, Mat3 m, {bool barycentric = false}) {
+    final tdb = _reducer.tdbOf(jd);
+    final s = body == SeBody.earth ? _reducer.earthMoonBarycentre(tdb) : _stateOf(body)(tdb);
+    final o = barycentric ? _atBarycentre(tdb) : _reducer.barycentric(VjTarget.sun, tdb);
+    return (
+      pos: mxv(m, [for (var i = 0; i < 3; i++) s.pos[i] - o.pos[i]]),
+      vel: mxv(m, [for (var i = 0; i < 3; i++) s.vel[i] - o.vel[i]]),
+    );
+  }
+
+  /// Whether the barycentric method applies: orbits beyond Jupiter's.
+  bool _beyondJupiter(double jd, int body) {
+    if (body >= 2 && body <= 5 || body == SeBody.earth) return false;
+    if (body >= 6 && body <= 9) return true;
+    final s = _orbitState(jd, body, _icrsToEclipticOfDate(jd));
+    return KeplerOrbit.fromState(s.pos, s.vel, gmSun).a > 5.5;
+  }
+
+  /// The orbit [method] asks for, on the mean ecliptic of date, and whether
+  /// it is about the barycentre.
+  (KeplerOrbit, bool) _orbitOfDate(double jd, int body, int method) {
+    final kind = method & 0xff;
+    if (kind & NodeMethod.mean != 0 || kind == 0) {
+      final m = meanOrbit(body, jd);
+      if (m != null) return (m, false);
+    }
+    final bary = kind & NodeMethod.osculatingBarycentric != 0 && _beyondJupiter(jd, body);
+    final s = _orbitState(jd, body, _icrsToEclipticOfDate(jd), barycentric: bary);
+    return (KeplerOrbit.fromState(s.pos, s.vel, gmSun + gmSystem(body)), bary);
+  }
+
+  @override
+  NodesApsides nodesApsides(double jdEt, int body, int flags, {int method = NodeMethod.mean}) {
+    _checkFlags(flags);
+    if (_isLunarPoint(body)) throw EphemerisException('body $body has no orbit');
+    if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
+    if (body == SeBody.sun && flags & (SeFlag.helctr | SeFlag.baryctr) != 0) {
+      return nodesApsides(jdEt, SeBody.earth, flags, method: method);
+    }
+    final focus = method & NodeMethod.secondFocus != 0;
+    CalcResult at(Vec3? Function(KeplerOrbit) point) => _result((jd) {
+          final (lunar, orbit, bary) = switch (body) {
+            SeBody.moon => (true, _moonOrbit(jd, method), false),
+            SeBody.sun => () {
+                final (o, _) = _orbitOfDate(jd, SeBody.earth, method);
+                return (false, o, false);
+              }(),
+            _ => () {
+                final (o, b) = _orbitOfDate(jd, body, method);
+                return (false, o, b);
+              }(),
+          };
+          final p = point(orbit);
+          return p == null ? (0.0, 0.0, 0.0) : _orbitPointPlace(jd, p, flags, lunar: lunar, solar: body == SeBody.sun, bary: bary);
+        }, jdEt, flags, body == SeBody.moon ? 0.05 : 0.5);
+    final noNode = body == SeBody.sun || body == SeBody.earth;
+    return (
+      ascending: at((o) => noNode ? null : o.ascendingNode),
+      descending: at((o) => noNode ? null : o.descendingNode),
+      perihelion: at((o) => o.periapsis),
+      aphelion: at((o) => focus ? o.secondFocus : o.apoapsis),
+    );
+  }
+
+  KeplerOrbit _moonOrbit(double jd, int method) {
+    if (method & (NodeMethod.osculating | NodeMethod.osculatingBarycentric) != 0) return _lunarOrbit(jd);
+    return _meanLunarOrbit(jd);
+  }
+
+  /// Where an orbit point [p] (mean ecliptic of date, relative to the
+  /// orbit's centre) is seen, in the frame of [flags].
+  (double, double, double) _orbitPointPlace(double jd, Vec3 p, int flags,
+      {required bool lunar, required bool solar, required bool bary}) {
+    final icrs = _eclipticOfDateToIcrs(jd, _polar(p));
+    final offEarth = flags & (SeFlag.helctr | SeFlag.baryctr) != 0;
+    final c = _corrections(flags, sunCentred: offEarth || lunar || solar);
+    final tdb = _reducer.tdbOf(jd);
+    final sun = _reducer.barycentric(VjTarget.sun, tdb).pos, earth = _reducer.barycentric(VjTarget.earth, tdb).pos;
+    // Barycentric place of the point: the "solar orbit" is the Earth's,
+    // seen from its other end.
+    final Vec3 b = [
+      for (var i = 0; i < 3; i++)
+        lunar
+            ? earth[i] + icrs[i]
+            : (solar ? earth[i] - icrs[i] : (bary ? icrs[i] : sun[i] + icrs[i])),
+    ];
+    final (obs, obsVel) = flags & SeFlag.topoctr != 0 && !offEarth ? _observer(jd) : (null, null);
+    final Vec3 v;
+    if (offEarth) {
+      final from = flags & SeFlag.helctr != 0 ? sun : const [0.0, 0.0, 0.0];
+      v = _reducer.toFrame([for (var i = 0; i < 3; i++) b[i] - from[i]], jd, c);
+    } else {
+      v = _reducer.pointVector(b, jd, c, observer: obs, observerVel: obsVel);
+    }
+    final q = _polar(v);
+    return flags & SeFlag.sidereal != 0 ? _toSidereal(jd, q, flags) : q;
+  }
+
+  static final Mat3 _icrsToEclipticJ2000 = mxm(rx(Reducer.obliquityJ2000), Reducer.biasMatrix);
+
+  @override
+  OrbitalElements orbitalElements(double jdEt, int body, int flags, {bool innerMasses = false}) {
+    if (_isLunarPoint(body) || body == SeBody.sun) throw EphemerisException('body $body has no orbital elements');
+    if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
+    final KeplerOrbit o;
+    final double gm;
+    if (body == SeBody.moon) {
+      final s = _reducer.geocentricMoon(jdEt);
+      gm = gmEarthMoon;
+      o = KeplerOrbit.fromState(mxv(_icrsToEclipticJ2000, s.pos), mxv(_icrsToEclipticJ2000, s.vel), gm);
+    } else {
+      final bary = flags & SeFlag.baryctr != 0 && (body == SeBody.jupiter || _beyondJupiter(jdEt, body));
+      final s = _orbitState(jdEt, body, _icrsToEclipticJ2000, barycentric: bary);
+      var g = gmSun + gmSystem(body);
+      if (innerMasses) {
+        final r = KeplerOrbit.fromState(s.pos, s.vel, g).a;
+        for (final p in const [2, 3, 14, 4, 5, 6, 7, 8]) {
+          if (p != body && meanOrbit(p, jdEt)!.a < r) g += gmSystem(p);
+        }
+      }
+      gm = g;
+      o = KeplerOrbit.fromState(s.pos, s.vel, gm);
+    }
+    double deg(double x) => norm360(x / dd2r);
+    final e = o.e, nu = o.trueAnomaly;
+    final double ecc, mean; // eccentric and mean anomaly
+    if (e < 1) {
+      ecc = 2 * math.atan2(math.sqrt(1 - e) * math.sin(nu / 2), math.sqrt(1 + e) * math.cos(nu / 2));
+      mean = ecc - e * math.sin(ecc);
+    } else {
+      final th = math.sqrt((e - 1) / (e + 1)) * math.tan(nu / 2);
+      ecc = math.log((1 + th) / (1 - th));
+      mean = e * (math.exp(ecc) - math.exp(-ecc)) / 2 - ecc;
+    }
+    final n = math.sqrt(gm / (o.a.abs() * o.a.abs() * o.a.abs())) / dd2r; // degrees per day
+    // Tropical: against the equinox, which moves by the general precession.
+    const precession = 5028.796195 / 3600 / 36525, year = 365.242189;
+    final nTrop = n + precession;
+    final nEarth = math.sqrt((gmSun + gmSystem(14)) / _cube(1.000001018)) / dd2r;
+    final m0 = deg(mean);
+    return OrbitalElements(
+      semiMajorAxis: o.a,
+      eccentricity: e,
+      inclination: o.i / dd2r,
+      ascendingNode: deg(o.node),
+      argumentOfPeriapsis: deg(o.argPeri),
+      longitudeOfPeriapsis: deg(o.node + o.argPeri),
+      meanAnomaly: m0,
+      trueAnomaly: deg(nu),
+      eccentricAnomaly: e < 1 ? deg(ecc) : ecc / dd2r,
+      meanLongitude: norm360(m0 + deg(o.node + o.argPeri)),
+      siderealPeriod: 360 / n / year,
+      meanDailyMotion: n,
+      tropicalPeriod: 360 / nTrop / year,
+      synodicPeriod: body == SeBody.earth ? 0 : 360 / (nEarth - n),
+      periapsisPassage: jdEt - (e < 1 ? m0 : mean / dd2r) / n,
+      periapsisDistance: o.a * (1 - e),
+      apoapsisDistance: e < 1 ? o.a * (1 + e) : double.infinity,
+    );
+  }
+
+  static double _cube(double x) => x * x * x;
+
+  @override
+  ({double max, double min, double now}) distanceRange(double jdEt, int body, int flags) {
+    _checkFlags(flags);
+    final helio = flags & SeFlag.helctr != 0;
+    if (body == SeBody.earth && !helio) return (max: 0, min: 0, now: 0);
+    final keep = body == SeBody.sun || body == SeBody.moon ? 0 : flags & (SeFlag.helctr | SeFlag.baryctr);
+    final now = calc(jdEt, body, SeFlag.truePos | keep).distance;
+    if (body == SeBody.moon || body == SeBody.sun || body == SeBody.earth) {
+      final e = orbitalElements(jdEt, body == SeBody.moon ? body : SeBody.earth, 0);
+      return (max: e.apoapsisDistance, min: e.periapsisDistance, now: now);
+    }
+    KeplerOrbit orbit(int b) {
+      final s = _orbitState(jdEt, b, _icrsToEclipticJ2000, barycentric: flags & SeFlag.baryctr != 0 && _beyondJupiter(jdEt, b));
+      return KeplerOrbit.fromState(s.pos, s.vel, gmSun + gmSystem(b));
+    }
+
+    final o = orbit(body);
+    if (helio || flags & SeFlag.baryctr != 0) return (max: o.a * (1 + o.e), min: o.a * (1 - o.e), now: now);
+    final earth = orbit(SeBody.earth);
+    double d(double x, double y) {
+      final p = o.point(x), q = earth.point(y);
+      return mod([for (var i = 0; i < 3; i++) p[i] - q[i]]);
+    }
+
+    /// The least of s·d over both anomalies: a grid, then each good cell
+    /// narrowed by a shrinking pattern search.
+    double extreme(double s) {
+      const n = 48;
+      final grid = <(double, double, double)>[
+        for (var i = 0; i < n; i++)
+          for (var j = 0; j < n; j++) (s * d(i * d2pi / n, j * d2pi / n), i * d2pi / n, j * d2pi / n),
+      ]..sort((a, b) => a.$1.compareTo(b.$1));
+      var best = double.infinity;
+      for (final (v0, x0, y0) in grid.take(12)) {
+        var v = v0, x = x0, y = y0, h = d2pi / n;
+        while (h > 1e-9) {
+          var moved = false;
+          for (final (dx, dy) in const [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)]) {
+            final w = s * d(x + dx * h, y + dy * h);
+            if (w < v) {
+              v = w;
+              x += dx * h;
+              y += dy * h;
+              moved = true;
+            }
+          }
+          if (!moved) h /= 2;
+        }
+        if (v < best) best = v;
+      }
+      return s * best;
+    }
+
+    return (max: extreme(-1), min: extreme(1), now: now);
   }
 
   // ------------------------------------------------ solar-system plane
@@ -189,7 +656,7 @@ class VjEphemeris implements Ephemeris {
   }
 
   /// Whether sidereal places are projected on a fixed plane.
-  bool get _projected => _ssy || epochEclipticModes.contains(_sidMode);
+  bool get _projected => _ssy || _epochEcliptic;
 
   (double, double, double) _onPlane(double jd, Vec3 icrs) {
     if (!_ssy) return _onEpochEcliptic(icrs);
@@ -199,21 +666,27 @@ class VjEphemeris implements Ephemeris {
 
   /// (lon, lat, dist) on the mean ecliptic and equinox of the mode's epoch.
   (double, double, double) _onEpochEcliptic(Vec3 icrs) {
-    final m = epochModes[_sidMode]!, epj = julianEpoch(m.t0);
+    final (t0, a0) = _epochZero;
+    final epj = julianEpoch(t0);
     final v = mxv(rx(ltpObliquity(epj)), mxv(ltpb(epj), icrs));
     final r = mod(v);
-    return (norm360(math.atan2(v[1], v[0]) / dd2r - m.ayanamsa0), math.asin(v[2] / r) / dd2r, r);
+    return (norm360(math.atan2(v[1], v[0]) / dd2r - a0), math.asin(v[2] / r) / dd2r, r);
   }
+
+  /// (RA, dec, dist) on the mean equator and equinox of the mode's epoch.
+  (double, double, double) _onEpochEquator(Vec3 icrs) => _polar(mxv(ltpb(julianEpoch(_epochZero.$1)), icrs));
+
+  /// The mode's epoch (TT) and its ayanamsa there.
+  (double, double) get _epochZero => _sidMode == 14
+      ? (aldebaranEpoch, _aldebaran0 ??= _aldebaranAyanamsa())
+      : (_epochMode!.t0, _epochMode!.ayanamsa0);
 
   /// (lon, lat, dist) on the plane, measured from the mode's zero point:
   /// the vernal point of the mode's epoch on the plane, plus its ayanamsa
   /// there (fixed by black-box comparison with SE's output).
   (double, double, double) _onSsyPlane(Vec3 icrs) {
     final zero = _ssyZero ??= () {
-      final (t0, a0) = switch (_sidMode) {
-        14 => (aldebaranEpoch, _aldebaran0 ??= _aldebaranAyanamsa()),
-        _ => (_epochMode!.t0, _epochMode!.ayanamsa0),
-      };
+      final (t0, a0) = _epochZero;
       return _ssyLongitude(_eclipticToIcrs(t0, 1, 0, false)) + a0;
     }();
     final v = mxv(_icrsToSsy, icrs);
@@ -254,11 +727,23 @@ class VjEphemeris implements Ephemeris {
       final om = 125.0445479 - 1934.1362891 * t + 0.0020754 * t * t + t * t * t / 467441 - t * t * t * t / 60616000;
       return (norm360(om + dpsi), 0.0, meanMoonDistanceAu);
     }
-    final moon = _reducer.geocentricMoon(jd);
-    final epj = julianEpoch(jd);
-    final m = mxm(rx(ltpObliquity(epj)), ltpb(epj));
-    final hh = cross(mxv(m, moon.pos), mxv(m, moon.vel));
-    return (norm360(math.atan2(hh[0], -hh[1]) * 180 / math.pi + dpsi), 0.0, mod(moon.pos));
+    final n = _polar(_lunarOrbit(jd).ascendingNode);
+    return (norm360(n.$1 + dpsi), 0.0, n.$3);
+  }
+
+  /// The Moon's mean orbit on the mean ecliptic of date (same elements as
+  /// the mean node and the mean apogee).
+  static KeplerOrbit _meanLunarOrbit(double jd) {
+    final t = (jd - dj00) / djc, t2 = t * t, t3 = t2 * t, t4 = t3 * t;
+    final lp = 218.3164477 + 481267.88123421 * t - 0.0015786 * t2 + t3 / 538841 - t4 / 65194000;
+    final mp = 134.9633964 + 477198.8675055 * t + 0.0087414 * t2 + t3 / 69699 - t4 / 14712000;
+    final om = 125.0445479 - 1934.1362891 * t + 0.0020754 * t2 + t3 / 467441 - t4 / 60616000;
+    return KeplerOrbit(
+        a: meanMoonDistanceAu,
+        e: meanLunarEccentricity,
+        i: meanLunarInclination * dd2r,
+        node: om * dd2r,
+        argPeri: (lp - mp - om) * dd2r);
   }
 
   /// Mean lunar apogee (Lilith, body 12): the apogee of the mean lunar orbit,
@@ -284,6 +769,9 @@ class VjEphemeris implements Ephemeris {
     return cat.find(star) ?? (throw EphemerisException('star "$star" not found'));
   }
 
+  @override
+  Star findStar(String star) => _findStar(star);
+
   /// The star's place as an ICRS vector, with the corrections [flags] ask for.
   Vec3 _starIcrs(Star s, double jd, int flags) {
     final geometric = flags & SeFlag.truePos != 0;
@@ -302,39 +790,28 @@ class VjEphemeris implements Ephemeris {
 
   @override
   CalcResult fixstar(String star, double jdEt, int flags) {
-    final unsupported = flags & ~_supportedFlags;
-    if (unsupported != 0) throw EphemerisException('unsupported flags 0x${unsupported.toRadixString(16)}');
+    _checkFlags(flags);
     final s = _findStar(star);
     if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
-    (double, double, double) at(double jd) {
-      final sidereal = flags & SeFlag.sidereal != 0;
-      final geometric = flags & SeFlag.truePos != 0;
-      final c = Corrections(
-        lightTime: false,
-        deflection: !geometric && flags & SeFlag.noGDefl == 0,
-        aberration: !geometric && flags & SeFlag.noAberr == 0,
-        nutation: flags & SeFlag.noNut == 0 && !sidereal,
-        frame: flags & SeFlag.equatorial != 0 ? Frame.equatorOfDate : Frame.eclipticOfDate,
-      );
-      final (obs, obsVel) = flags & SeFlag.topoctr != 0 ? _observer(jd) : (null, null);
-      final equatorial = flags & SeFlag.equatorial != 0;
-      if (sidereal && _projected && !equatorial) {
-        return _onPlane(jd, _starIcrs(s, jd, flags));
-      }
-      final v = _reducer.starVector(s.barycentric(jd), jd, c, observer: obs, observerVel: obsVel);
-      final r = mod(v);
-      var lon = norm360(math.atan2(v[1], v[0]) / dd2r);
-      if (sidereal && !equatorial) lon = norm360(lon - getAyanamsa(jd));
-      return (lon, math.asin(v[2] / r) / dd2r, r);
-    }
+    return _result((jd) => _starPlace(s, jd, flags), jdEt, flags, 1);
+  }
 
-    final p0 = at(jdEt);
-    if (flags & SeFlag.speed == 0) return CalcResult([p0.$1, p0.$2, p0.$3, 0, 0, 0], flags);
-    const h = 1.0;
-    final pm = at(jdEt - h), pp = at(jdEt + h);
-    double wrap(double d) => d > 180 ? d - 360 : (d < -180 ? d + 360 : d);
-    return CalcResult(
-        [p0.$1, p0.$2, p0.$3, wrap(pp.$1 - pm.$1) / (2 * h), (pp.$2 - pm.$2) / (2 * h), (pp.$3 - pm.$3) / (2 * h)], flags);
+  (double, double, double) _starPlace(Star s, double jd, int flags) {
+    final offEarth = flags & (SeFlag.helctr | SeFlag.baryctr) != 0;
+    final (obs, obsVel) = flags & SeFlag.topoctr != 0 && !offEarth ? _observer(jd) : (null, null);
+    final c = _corrections(flags, sunCentred: offEarth);
+    final Vec3 v;
+    if (offEarth) {
+      final from = flags & SeFlag.helctr != 0
+          ? _reducer.barycentric(VjTarget.sun, _reducer.tdbOf(jd)).pos
+          : const [0.0, 0.0, 0.0];
+      final b = s.barycentric(jd);
+      v = _reducer.toFrame([for (var i = 0; i < 3; i++) b[i] - from[i]], jd, c);
+    } else {
+      v = _reducer.starVector(s.barycentric(jd), jd, c, observer: obs, observerVel: obsVel);
+    }
+    final p = _polar(v);
+    return flags & SeFlag.sidereal != 0 ? _toSidereal(jd, p, flags) : p;
   }
 
   /// Ecliptic of date → equator of date (true when [nutation]).
@@ -381,22 +858,36 @@ class VjEphemeris implements Ephemeris {
   bool _ssy = false;
   double? _ssyZero;
 
-  /// Modes on which [ssyPlaneBit] acts. As in Swiss Ephemeris the others
-  /// ignore it: J2000, J1900 and B1950 keep their epoch's ecliptic, and the
-  /// star-anchored and Galactic Centre modes have no epoch to start from.
-  static const Set<int> _ssyModes = {0, 1, 2, 3, 4, 5, 6, 7, 8, 14, 15, 16, 255};
+  /// Whether places are given on the ecliptic of the mode's epoch.
+  bool _epochEcliptic = false;
+
+  /// Whether a mode starts from an epoch, so that the plane options act on
+  /// it. As in Swiss Ephemeris the others ignore them: the star-anchored and
+  /// galactic modes have no epoch, and the J2000 kind keeps its epoch's
+  /// ecliptic.
+  static bool _hasEpoch(int base) => epochModes.containsKey(base) || base == 14 || base == userSidMode;
+
+  static bool _known(int base) =>
+      _hasEpoch(base) ||
+      starModes.containsKey(base) ||
+      galacticCentreModes.containsKey(base) ||
+      galacticNodeModes.containsKey(base) ||
+      base == dhruvaMode;
 
   @override
   void setSidMode(int mode, {double t0 = 0, double ayanT0 = 0}) {
     final bits = mode & ~0xff, base = mode & 0xff;
-    final allowedBits = base == userSidMode ? ssyPlaneBit | userUtBit : ssyPlaneBit;
+    const plane = ssyPlaneBit | SeConst.sidbitEclT0 | SeConst.sidbitEclDate | SeConst.sidbitNoPrecOffset;
+    final allowedBits = base == userSidMode ? plane | userUtBit : plane;
     if (bits & ~allowedBits != 0) {
       throw EphemerisException('sidereal option bits 0x${(bits & ~allowedBits).toRadixString(16)} are not supported');
     }
-    if (!epochModes.containsKey(base) && !starModes.containsKey(base) && base != 14 && base != 17 && base != userSidMode) {
+    if (!_known(base)) {
       throw EphemerisException('sidereal mode $base is not supported');
     }
-    final ssy = bits & ssyPlaneBit != 0 && _ssyModes.contains(base);
+    final own = epochEclipticModes.contains(base);
+    final ssy = bits & ssyPlaneBit != 0 && _hasEpoch(base) && !own;
+    _epochEcliptic = !ssy && (own ? bits & SeConst.sidbitEclDate == 0 : bits & SeConst.sidbitEclT0 != 0 && _hasEpoch(base));
     if (base == userSidMode) {
       _userMode = EpochAyanamsa(bits & userUtBit != 0 ? t0 + deltaT(t0) : t0, ayanT0);
     }
@@ -427,6 +918,7 @@ class VjEphemeris implements Ephemeris {
     _ssyZero = null;
     _sidMode = 0;
     _ssy = ssyPlane;
+    _epochEcliptic = false;
     _anchor = a;
     _anchorJd = null;
   }
@@ -463,12 +955,23 @@ class VjEphemeris implements Ephemeris {
       final a0 = _aldebaran0 ??= _aldebaranAyanamsa();
       return norm360(a0 + precessionOnEclipticOf(aldebaranEpoch, jdEt));
     }
-    // 17: Sgr A* at 0° Sagittarius, apparent (aberration, deflection) on the
-    // mean ecliptic of date.
+    final node = galacticNodeModes[_sidMode];
+    if (node != null) {
+      // Where the ecliptic of date crosses the galactic equator, in Sagittarius.
+      final ra = node.$1 * dd2r, dec = node.$2 * dd2r;
+      final p = mxv(_icrsToEclipticOfDate(jdEt), [math.cos(dec) * math.cos(ra), math.cos(dec) * math.sin(ra), math.sin(dec)]);
+      return norm360(math.atan2(p[0], -p[1]) / dd2r - node.$3);
+    }
+    // Sgr A*, apparent (aberration, deflection), on the mean ecliptic of date.
     const gc = Star(0, 'Galactic Center', '', '', sgrARa, sgrADec, sgrAPmRa, sgrAPmDec, 0.125, 0, 0);
+    final dhruva = _sidMode == dhruvaMode;
     final v = _reducer.starVector(gc.barycentric(jdEt - (dj00 - hipparcosEpoch)), jdEt,
-        const Corrections(lightTime: false, nutation: false));
-    return norm360(math.atan2(v[1], v[0]) / dd2r - 240);
+        Corrections(lightTime: false, nutation: false, frame: dhruva ? Frame.equatorOfDate : Frame.eclipticOfDate));
+    if (dhruva) {
+      // The ecliptic point on its hour circle.
+      return norm360(math.atan2(v[1], v[0] * math.cos(ltpObliquity(julianEpoch(jdEt)))) / dd2r - midMula);
+    }
+    return norm360(math.atan2(v[1], v[0]) / dd2r - galacticCentreModes[_sidMode]!);
   }
 
   /// Mode 14's value at its epoch: Aldebaran's geometric barycentric mean
@@ -522,17 +1025,110 @@ class VjEphemeris implements Ephemeris {
     return era00(ut) - eors(npb, cioLocator(npb, tt));
   }
 
+  /// Degrees the ARMC turns in a day.
+  static const double _armcPerDay = 360.985647366;
+
+  static bool _isSunshine(String hsys) => hsys == 'I' || hsys == 'i';
+
   @override
-  HousesResult houses(double jdUt, double lat, double lonEast, String hsys) {
+  HousesResult houses(double jdUt, double lat, double lonEast, String hsys, {int flags = 0}) {
+    const allowed = SeFlag.swieph | SeFlag.sidereal | SeFlag.noNut | SeFlag.speed | SeFlag.radians;
+    if (flags & ~allowed != 0) {
+      throw EphemerisException('unsupported house flags 0x${(flags & ~allowed).toRadixString(16)}');
+    }
+    double sunDec(double t) => calc(t + deltaT(t), SeBody.sun, SeFlag.equatorial).latitude;
+    ({List<double> cusps, List<double> ascmc}) at(double t) {
+      final dec = _isSunshine(hsys) ? sunDec(t) : null;
+      return flags & (SeFlag.sidereal | SeFlag.noNut) == 0
+          ? _tropicalHouses(t, lat, lonEast, hsys, dec)
+          : _housesOnPlane(t, lat, lonEast, hsys, dec, sidereal: flags & SeFlag.sidereal != 0, noNut: flags & SeFlag.noNut != 0);
+    }
+
+    final h = at(jdUt);
+    final k = flags & SeFlag.radians != 0 ? dd2r : 1.0;
+    List<double> scaled(List<double> x) => k == 1 ? x : [for (final v in x) v * k];
+    if (flags & SeFlag.speed == 0) return HousesResult(scaled(h.cusps), scaled(h.ascmc));
+    const dt = 1 / 86400;
+    final a = at(jdUt - dt), b = at(jdUt + dt);
+    return HousesResult(scaled(h.cusps), scaled(h.ascmc),
+        cuspSpeeds: scaled(_rates(a.cusps, b.cusps, 2 * dt)), ascmcSpeeds: scaled(_rates(a.ascmc, b.ascmc, 2 * dt)));
+  }
+
+  static List<double> _rates(List<double> a, List<double> b, double days) =>
+      [for (var i = 0; i < a.length; i++) ((b[i] - a[i] + 540) % 360 - 180) / days];
+
+  ({List<double> cusps, List<double> ascmc}) _tropicalHouses(double jdUt, double lat, double lonEast, String hsys, double? dec) {
     final (gast, eps) = _gastAndEps(jdUt);
-    final h = computeHouses(norm360(gast + lonEast), lat, eps, hsys);
-    return HousesResult(h.cusps, h.ascmc);
+    return computeHouses(norm360(gast + lonEast), lat, eps, hsys, sunDec: dec);
+  }
+
+  /// Houses on the zodiac's own plane: the mean ecliptic of date, the
+  /// ecliptic of the sidereal mode's epoch, or the solar system's plane. The
+  /// plane stands to the equator as an "ecliptic" with its own obliquity and
+  /// equinox; longitudes are then counted from the mode's zero point.
+  ({List<double> cusps, List<double> ascmc}) _housesOnPlane(double jdUt, double lat, double lonEast, String hsys, double? dec,
+      {required bool sidereal, required bool noNut}) {
+    final tt = jdUt + deltaT(jdUt);
+    final double armc, eps, zero;
+    final (gast, trueEps) = _gastAndEps(jdUt);
+    if (sidereal && _projected) {
+      // The plane's axes in the true equator-of-date frame.
+      final epj = julianEpoch(tt), epsA = ltpObliquity(epj);
+      final (dpsi, deps) = nutation(tt);
+      final npb = mxm(Reducer.nutationMatrix(epsA, dpsi, deps), ltpb(epj));
+      final Mat3 plane;
+      if (_ssy) {
+        plane = _icrsToSsy;
+      } else {
+        final e0 = julianEpoch(_epochZero.$1);
+        plane = mxm(rx(ltpObliquity(e0)), ltpb(e0));
+      }
+      final pole = mxv(npb, plane[2]);
+      final node = [-pole[1], pole[0], 0.0]; // the plane's rising node on the equator
+      final nodeRa = math.atan2(node[1], node[0]) / dd2r;
+      eps = math.atan2(math.sqrt(pole[0] * pole[0] + pole[1] * pole[1]), pole[2]) / dd2r;
+      armc = norm360(gast + lonEast - nodeRa);
+      // The node's longitude in the zodiac.
+      final n = unit(node);
+      final icrs = [for (var i = 0; i < 3; i++) npb[0][i] * n[0] + npb[1][i] * n[1] + npb[2][i] * n[2]];
+      zero = -_onPlane(tt, icrs).$1;
+    } else {
+      armc = norm360((noNut ? siderealTime(jdUt, mean: true) * 15 : gast) + lonEast);
+      eps = noNut ? ltpObliquity(julianEpoch(tt)) / dd2r : trueEps;
+      zero = (sidereal ? getAyanamsa(tt) : 0.0) + (noNut ? 0 : nutation(tt).$1 / dd2r);
+    }
+    double shift(double x) => norm360(x - zero);
+    final whole = sidereal && (hsys == 'W' || hsys == 'N');
+    final h = computeHouses(armc, lat, eps, whole ? 'E' : hsys, sunDec: dec);
+    final asc = shift(h.ascmc[0]);
+    final first = hsys == 'N' ? 0.0 : (asc / 30).floorToDouble() * 30;
+    return (
+      cusps: [
+        0,
+        for (var i = 1; i < h.cusps.length; i++) whole ? norm360(first + 30 * (i - 1)) : shift(h.cusps[i]),
+      ],
+      ascmc: [
+        for (var i = 0; i < h.ascmc.length; i++)
+          i == 2 ? (noNut ? armc : norm360(gast + lonEast)) : (i > 7 ? 0.0 : shift(h.ascmc[i])),
+      ],
+    );
+  }
+
+  @override
+  HousesResult housesArmc(double armc, double lat, double eps, String hsys, {double? sunDeclination, bool speeds = false}) {
+    ({List<double> cusps, List<double> ascmc}) at(double x) => computeHouses(norm360(x), lat, eps, hsys, sunDec: sunDeclination);
+    final h = at(armc);
+    if (!speeds) return HousesResult(h.cusps, h.ascmc);
+    const dt = 1 / 86400;
+    final a = at(armc - _armcPerDay * dt), b = at(armc + _armcPerDay * dt);
+    return HousesResult(h.cusps, h.ascmc, cuspSpeeds: _rates(a.cusps, b.cusps, 2 * dt), ascmcSpeeds: _rates(a.ascmc, b.ascmc, 2 * dt));
   }
 
   @override
   double housePos(double jdUt, double lat, double lonEast, String hsys, double bodyLon, double bodyLat) {
     final (gast, eps) = _gastAndEps(jdUt);
-    return computeHousePos(norm360(gast + lonEast), lat, eps, hsys, bodyLon, bodyLat);
+    return computeHousePos(norm360(gast + lonEast), lat, eps, hsys, bodyLon, bodyLat,
+        sunDec: _isSunshine(hsys) ? calc(jdUt + deltaT(jdUt), SeBody.sun, SeFlag.equatorial).latitude : null);
   }
 
   /// Standard refraction (degrees) for a true altitude: Saemundsson (1986);
@@ -599,82 +1195,11 @@ class VjEphemeris implements Ephemeris {
     return (norm360(math.atan2(y2, x) / dd2r), math.asin(z2) / dd2r);
   }
 
-  /// Rise, set or meridian transit after [jdUt] (UT). The body's apparent
-  /// or true place follows [epheFlags] (TRUEPOS honoured). Returns null when
-  /// the body does not rise or set within two days.
   @override
   double? riseTrans(double jdUt, int body, int epheFlags, int rsmi, GeoPos geo,
-      {double pressure = 1013.25, double temperature = 20}) {
-    final event = rsmi & 0xf;
-    final flags = (epheFlags & ~SeFlag.speed) | SeFlag.equatorial;
-    if (flags & SeFlag.topoctr != 0) setTopo(geo);
-    // Altitude (or hour-angle function for transits) at UT t.
-    double hourAngle(double t) {
-      final (gast, _) = _gastAndEps(t);
-      final p = calc(t + deltaT(t), body, flags).values;
-      return (gast + geo.lon - p[0] + 540) % 360 - 180; // (−180, 180]
-    }
-
-    double altitude(double t) {
-      final (gast, _) = _gastAndEps(t);
-      final p = calc(t + deltaT(t), body, flags).values;
-      final ha = (gast + geo.lon - p[0]) * dd2r, d = p[1] * dd2r, f = geo.lat * dd2r;
-      var alt = math.asin(math.sin(f) * math.sin(d) + math.cos(f) * math.cos(d) * math.cos(ha)) / dd2r;
-      // Seen from the observer: horizontal parallax (WGS84 equatorial radius).
-      if (flags & SeFlag.topoctr == 0) {
-        alt -= math.asin(wgs84A / 1000 / (p[2] * auKm)) / dd2r * math.cos(alt * dd2r);
-      }
-      if (rsmi & SeConst.bitDiscCenter == 0) {
-        // Upper limb: the body's angular radius (Sun 696,000 km, Moon 1,737.4 km).
-        final radiusKm = body == 1 ? 1737.4 : 696000.0;
-        alt += math.asin(radiusKm / (p[2] * auKm)) / dd2r;
-      }
-      return alt;
-    }
-
-    final double target;
-    final double Function(double) f;
-    if (event == SeConst.calcMTransit || event == SeConst.calcITransit) {
-      final off = event == SeConst.calcMTransit ? 0.0 : 180.0;
-      f = (t) => (hourAngle(t) - off + 540) % 360 - 180;
-      target = 0;
-    } else if (rsmi & SeConst.bitNoRefraction != 0) {
-      f = altitude;
-      target = 0;
-    } else {
-      // The apparent (refracted) altitude reaches the horizon.
-      f = (t) => refrac(altitude(t), pressure, temperature, SeConst.trueToApp);
-      target = 0;
-    }
-    final rising = event == SeConst.calcRise;
-    final transit = event == SeConst.calcMTransit || event == SeConst.calcITransit;
-    const step = 1 / 48;
-    var a = jdUt, fa = f(a) - target;
-    for (var i = 0; i < 96 * 2; i++) {
-      final b = a + step;
-      final fb = f(b) - target;
-      final crosses = transit
-          ? (fa < 0 && fb >= 0 && (fb - fa).abs() < 90)
-          : (rising ? (fa < 0 && fb >= 0) : (fa > 0 && fb <= 0));
-      if (crosses) {
-        var lo = a, hi = b, flo = fa;
-        while (hi - lo > 1e-9) {
-          final m = (lo + hi) / 2;
-          final fm = f(m) - target;
-          if ((fm < 0) == (flo < 0)) {
-            lo = m;
-            flo = fm;
-          } else {
-            hi = m;
-          }
-        }
-        return (lo + hi) / 2;
-      }
-      a = b;
-      fa = fb;
-    }
-    return null;
-  }
+          {double? pressure, double temperature = 20, String? star, double horizon = 0}) =>
+      findRiseTrans(this, jdUt, body, epheFlags, rsmi, geo,
+          pressure: pressure, temperature: temperature, star: star, horizon: horizon);
 }
 
 double norm360(double x) {

@@ -18,8 +18,9 @@ library;
 import 'dart:typed_data';
 
 /// Bodies stored in a pack. Positions are ICRF, km; all but [moon] are
-/// relative to the solar-system barycentre; [moon] is geocentric.
-enum VjeBody { moon, emb, sun, mercury, venus, mars, jupiter, saturn, uranus, neptune, pluto }
+/// relative to the solar-system barycentre; [moon] is geocentric. The small
+/// bodies from [chiron] on come in packs of their own.
+enum VjeBody { moon, emb, sun, mercury, venus, mars, jupiter, saturn, uranus, neptune, pluto, chiron, pholus, ceres, pallas, juno, vesta }
 
 /// Thrown when no loaded pack covers a moment.
 final class VjeRangeError implements Exception {
@@ -85,6 +86,7 @@ final class VjePack {
   final Map<VjeBody, _BodyTable> _bodies;
 
   bool covers(double jd) => jd >= startJd && jd <= endJd;
+  bool has(VjeBody body) => _bodies.containsKey(body);
 
   /// Position (km) and velocity (km/day) of [body] at TDB Julian day [jd].
   ({Float64List pos, Float64List vel}) state(VjeBody body, double jd) {
@@ -154,8 +156,11 @@ final class VjeStore {
   final List<VjePack> _packs = [];
   VjePack? _last;
 
+  /// Packs of small bodies.
+  final List<VjePack> _small = [];
+
   void add(VjePack p) {
-    _packs
+    (p.has(VjeBody.moon) ? _packs : _small)
       ..add(p)
       ..sort((a, b) => a.startJd.compareTo(b.startJd));
   }
@@ -174,5 +179,11 @@ final class VjeStore {
     throw VjeRangeError(jd);
   }
 
-  ({Float64List pos, Float64List vel}) state(VjeBody body, double jd) => _pack(jd).state(body, jd);
+  ({Float64List pos, Float64List vel}) state(VjeBody body, double jd) {
+    if (body.index < VjeBody.chiron.index) return _pack(jd).state(body, jd);
+    for (final p in _small) {
+      if (p.covers(jd) && p.has(body)) return p.state(body, jd);
+    }
+    throw VjeRangeError(jd);
+  }
 }
