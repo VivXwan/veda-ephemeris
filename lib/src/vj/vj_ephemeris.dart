@@ -42,13 +42,33 @@ class VjEphemeris implements Ephemeris {
   /// From raw asset bytes: the `.vje` packs and `stars.csv` (the app reads
   /// them from its bundle or from downloaded packs; this library never
   /// touches files).
-  factory VjEphemeris.fromBytes({required Iterable<Uint8List> packs, String? starsCsv}) {
-    final store = VjeStore();
+  ///
+  /// [formulas]: whether approximate formulas may stand in for packs.
+  factory VjEphemeris.fromBytes(
+      {required Iterable<Uint8List> packs, String? starsCsv, FormulaUse formulas = FormulaUse.never}) {
+    final store = VjeStore(formulas: formulas);
     for (final p in packs) {
       store.add(VjePack(p));
     }
     return VjEphemeris(store, stars: starsCsv == null ? null : StarCatalogue.parse(starsCsv));
   }
+
+  /// Without any data: everything by formula, approximate.
+  factory VjEphemeris.fromFormulas({String? starsCsv}) =>
+      VjEphemeris.fromBytes(packs: const [], starsCsv: starsCsv, formulas: FormulaUse.always);
+
+  /// Whether places at TT [jdEt] come from formulas and are approximate:
+  /// planets to about 1″, the Moon to a few, and what follows from them.
+  bool isApproximate(double jdEt) => store.around(jdEt, () => store.usesFormulas(jdEt));
+
+  /// [f] at [jdEt], with one source for all of it.
+  T _at<T>(double jdEt, T Function() f) {
+    if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
+    return store.around(jdEt, f);
+  }
+
+  CalcResult _mark(double jdEt, CalcResult r) =>
+      store.usesFormulas(jdEt) ? CalcResult(r.values, r.returnFlags | SeFlag.approximate) : r;
 
   /// The fixed-star catalogue (assets/stars/stars.csv).
   final StarCatalogue? stars;
@@ -167,11 +187,10 @@ class VjEphemeris implements Ephemeris {
   CalcResult calc(double jdEt, int body, int flags) {
     _checkFlags(flags);
     if (body == SeBody.eclNut) return CalcResult(_eclNut(jdEt), flags);
-    if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
     // The osculating points depend on the Moon's velocity, which steps very
     // slightly where data segments join: a wider step keeps that out.
     final h = switch (body) { 1 => 0.0005, 11 || 13 => 0.05, _ => 0.005 };
-    return _result((jd) => _position(jd, body, flags), jdEt, flags, h);
+    return _at(jdEt, () => _mark(jdEt, _result((jd) => _position(jd, body, flags), jdEt, flags, h)));
   }
 
   @override
@@ -180,10 +199,12 @@ class VjEphemeris implements Ephemeris {
     const other = SeFlag.helctr | SeFlag.baryctr | SeFlag.topoctr;
     if (flags & other != 0) throw const EphemerisException('calcFrom takes no other centre in its flags');
     if (_isLunarPoint(body) || _isLunarPoint(center)) throw const EphemerisException('calcFrom takes physical bodies');
-    if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
     if (center == SeBody.earth) return calc(jdEt, body, flags);
     final from = _stateOf(center);
-    return _result((jd) => _position(jd, body, flags, center: from), jdEt, flags, body == 1 || center == 1 ? 0.0005 : 0.005);
+    return _at(
+        jdEt,
+        () => _mark(jdEt,
+            _result((jd) => _position(jd, body, flags, center: from), jdEt, flags, body == 1 || center == 1 ? 0.0005 : 0.005)));
   }
 
   /// Obliquity and nutation (degrees).
@@ -458,7 +479,18 @@ class VjEphemeris implements Ephemeris {
   NodesApsides nodesApsides(double jdEt, int body, int flags, {int method = NodeMethod.mean}) {
     _checkFlags(flags);
     if (_isLunarPoint(body)) throw EphemerisException('body $body has no orbit');
-    if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
+    return _at(jdEt, () {
+      final r = _nodesApsides(jdEt, body, flags, method);
+      return (
+        ascending: _mark(jdEt, r.ascending),
+        descending: _mark(jdEt, r.descending),
+        perihelion: _mark(jdEt, r.perihelion),
+        aphelion: _mark(jdEt, r.aphelion)
+      );
+    });
+  }
+
+  NodesApsides _nodesApsides(double jdEt, int body, int flags, int method) {
     if (body == SeBody.sun && flags & (SeFlag.helctr | SeFlag.baryctr) != 0) {
       return nodesApsides(jdEt, SeBody.earth, flags, method: method);
     }
@@ -526,7 +558,10 @@ class VjEphemeris implements Ephemeris {
   @override
   OrbitalElements orbitalElements(double jdEt, int body, int flags, {bool innerMasses = false}) {
     if (_isLunarPoint(body) || body == SeBody.sun) throw EphemerisException('body $body has no orbital elements');
-    if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
+    return _at(jdEt, () => _orbitalElements(jdEt, body, flags, innerMasses));
+  }
+
+  OrbitalElements _orbitalElements(double jdEt, int body, int flags, bool innerMasses) {
     final KeplerOrbit o;
     final double gm;
     if (body == SeBody.moon) {
@@ -792,8 +827,7 @@ class VjEphemeris implements Ephemeris {
   CalcResult fixstar(String star, double jdEt, int flags) {
     _checkFlags(flags);
     final s = _findStar(star);
-    if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
-    return _result((jd) => _starPlace(s, jd, flags), jdEt, flags, 1);
+    return _at(jdEt, () => _mark(jdEt, _result((jd) => _starPlace(s, jd, flags), jdEt, flags, 1)));
   }
 
   (double, double, double) _starPlace(Star s, double jd, int flags) {
@@ -930,8 +964,7 @@ class VjEphemeris implements Ephemeris {
     final a = _anchor!;
     final double lon;
     if (_ssy) {
-      if (!store.covers(jd)) throw VjeRangeError(jd);
-      lon = _onSsyPlane(_starIcrs(_findStar(a.star), jd, a.flags)).$1;
+      lon = _at(jd, () => _onSsyPlane(_starIcrs(_findStar(a.star), jd, a.flags)).$1);
     } else {
       lon = fixstar(a.star, jd, a.flags | SeFlag.noNut).longitude;
     }

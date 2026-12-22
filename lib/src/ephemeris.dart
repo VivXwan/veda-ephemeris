@@ -14,6 +14,10 @@ import 'vj/stars.dart' show Star;
 abstract final class SeFlag {
   static const int swieph = 2;
 
+  /// In [CalcResult.returnFlags] only: the place comes from formulas and is
+  /// approximate (see `FormulaUse`). The bit of Swiss Ephemeris' Moshier mode.
+  static const int approximate = 4;
+
   /// Seen from the Sun.
   static const int helctr = 8;
   static const int truePos = 0x10;

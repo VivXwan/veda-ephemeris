@@ -75,17 +75,19 @@ final class Reducer {
   Reducer(this.store);
 
   final VjeStore store;
-  final Map<double, _Frame> _frames = {};
+  /// Recent frames, by their source.
+  final Map<int, Map<double, _Frame>> _frames = {};
 
   _Frame _frame(double jdTt) {
-    final f = _frames[jdTt];
+    final frames = _frames[store.sourceAt(jdTt)] ??= {};
+    final f = frames[jdTt];
     if (f != null) return f;
-    if (_frames.length > 16) _frames.clear();
+    if (frames.length > 16) frames.clear();
     final tdb = jdTt + dtdbFast(jdTt) / 86400;
     final e = barycentric(VjTarget.earth, tdb);
     final epj = julianEpoch(jdTt);
     final (dpsi, deps) = nutation(jdTt);
-    return _frames[jdTt] = _Frame(tdb, e.pos, e.vel, barycentric(VjTarget.sun, tdb).pos, ltpb(epj), ltpObliquity(epj), dpsi, deps);
+    return frames[jdTt] = _Frame(tdb, e.pos, e.vel, barycentric(VjTarget.sun, tdb).pos, ltpb(epj), ltpObliquity(epj), dpsi, deps);
   }
 
   static VjeBody _body(VjTarget t) => switch (t) {

@@ -17,8 +17,9 @@ tests, a black-box comparison recorded in [VALIDATION.md](VALIDATION.md), and RE
 | 9 | Heliacal risings and settings, visual limiting magnitude | done |
 | 10 | More bodies: Chiron, Pholus, Ceres, Pallas, Juno, Vesta; any numbered asteroid; Uranian and other hypothetical bodies; planetary moons and planet centres | done |
 | 11 | Heliocentric crossings; UT forms of the calls | done |
+| 12 | Places without data files: formulas over the whole time of the packs | done |
 
-Out of scope by choice: reading `.se1` files, the Moshier fallback model, and imitation of older
+Out of scope by choice: reading `.se1` files, Moshier's own model (stage 12 replaces it), and imitation of older
 precession/nutation models or of JPL Horizons' 1980 nutation (this project has one set of current models).
 
 Each Swiss Ephemeris call and its counterpart here: [SWE_API.md](SWE_API.md).

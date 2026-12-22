@@ -17,6 +17,8 @@ library;
 
 import 'dart:typed_data';
 
+import 'vj/series.dart' show SeriesTheory;
+
 /// Bodies stored in a pack. Positions are ICRF, km; all but [moon] are
 /// relative to the solar-system barycentre; [moon] is geocentric. The small
 /// bodies from [chiron] on come in packs of their own.
@@ -151,8 +153,54 @@ final class VjePack {
   }
 }
 
+/// When to use formulas in place of packs. They cover the same time as the
+/// full set of packs, need no data, and are approximate: planets to about 1″,
+/// the Moon to a few.
+enum FormulaUse {
+  /// Never: a moment without a pack throws [VjeRangeError].
+  never,
+
+  /// Where no pack is loaded.
+  whenMissing,
+
+  /// Always, whatever is loaded.
+  always,
+}
+
 /// Every loaded pack, picked by moment.
 final class VjeStore {
+  VjeStore({this.formulas = FormulaUse.never});
+
+  final FormulaUse formulas;
+  int? _pinned;
+
+  /// Where the planets and the Moon at [jd] come from: −1 for the packs, or
+  /// the number of a set of formulas.
+  int sourceAt(double jd) =>
+      _pinned ??
+      switch (formulas) {
+        FormulaUse.never => -1,
+        FormulaUse.always => SeriesTheory.setAt(jd),
+        FormulaUse.whenMissing => _inPack(jd) ? -1 : SeriesTheory.setAt(jd),
+      };
+
+  bool usesFormulas(double jd) => sourceAt(jd) >= 0;
+
+  /// Runs [f] with one source for everything around [jd]: a place and its
+  /// speed must not mix packs and formulas, or two sets, which differ by a trace.
+  T around<T>(double jd, T Function() f) {
+    if (_pinned != null || formulas == FormulaUse.never) return f();
+    // Light from Pluto is up to 0.3 days old.
+    _pinned = formulas != FormulaUse.always && _inPack(jd - 0.5) && _inPack(jd + 0.5) ? -1 : SeriesTheory.setAt(jd);
+    try {
+      return f();
+    } finally {
+      _pinned = null;
+    }
+  }
+
+  bool _inPack(double jd) => _packs.any((p) => p.covers(jd));
+
   final List<VjePack> _packs = [];
   VjePack? _last;
 
@@ -165,10 +213,12 @@ final class VjeStore {
       ..sort((a, b) => a.startJd.compareTo(b.startJd));
   }
 
-  bool covers(double jd) => _packs.any((p) => p.covers(jd));
+  /// Whether there is a source for the planets and the Moon at [jd].
+  bool covers(double jd) =>
+      formulas != FormulaUse.always && _inPack(jd) || formulas != FormulaUse.never && SeriesTheory.covers(jd);
 
-  /// Earth/Moon mass ratio of the pack covering [jd].
-  double emrat(double jd) => _pack(jd).emrat;
+  /// Earth/Moon mass ratio of the source at [jd].
+  double emrat(double jd) => usesFormulas(jd) ? SeriesTheory.emrat : _pack(jd).emrat;
 
   VjePack _pack(double jd) {
     final l = _last;
@@ -180,7 +230,12 @@ final class VjeStore {
   }
 
   ({Float64List pos, Float64List vel}) state(VjeBody body, double jd) {
-    if (body.index < VjeBody.chiron.index) return _pack(jd).state(body, jd);
+    if (body.index < VjeBody.chiron.index) {
+      final source = sourceAt(jd);
+      if (source < 0) return _pack(jd).state(body, jd);
+      if (_pinned == null && !SeriesTheory.covers(jd)) throw VjeRangeError(jd);
+      return SeriesTheory.sets[source].state(body, jd);
+    }
     for (final p in _small) {
       if (p.covers(jd) && p.has(body)) return p.state(body, jd);
     }

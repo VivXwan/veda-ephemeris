@@ -22,6 +22,7 @@ This package contains no Swiss Ephemeris code or data. Its inputs, and the terms
 | Masses (GM) of the Sun and planets | JPL DE440 (Park et al. 2021) | Public domain | `orbits.dart` |
 | Mean elements of the planets | Simon et al. 1994, as given by Meeus 1998, table 31.A | Published formulas | `orbits.dart` |
 | Series for the Moon's natural apsides | Fitted here to our JPL packs (`tool/fit_moon.dart`), on the arguments of ELP2000-82 (Meeus 1998) | Own work | `moon_series.dart` |
+| Formulas for places without packs | Fitted here to our JPL packs (`tool/fit_series.dart`), in five sets of 6,200 years; the Moon's arguments are those of ELP2000-82 (Meeus 1998). Periodic terms in each set: Moon some 200 lunar and 200 found; Mercury 120, Venus 160, Earth 180, Mars 260, Jupiter 200, Saturn 220, Uranus 120, Neptune 60, Pluto 80. The idea of fitting series to a JPL ephemeris is S. L. Moshier's too; nothing of his program (GPL) was read or used but its description | Own work | `series_table.dart` |
 | Saros series | Worked out here from our packs (`tool/gen_saros.dart`), numbered after van den Bergh | Own work | `saros_table.dart` |
 | Magnitudes of the planets | Mallama & Hilton 2018 | Published formulas | `phenomena.dart` |
 | Magnitude of the Moon | Allen, *Astrophysical Quantities*; thin crescent after Samaha, Asaad & Mikhail 1969 | Published formulas | `phenomena.dart` |

@@ -78,6 +78,30 @@ Measured 1950–2050 unless stated. "SE" is Swiss Ephemeris 2.10.03 with its sta
 | E36 | Magnitude of Chiron | 0.95 | JPL's present H = 5.55. |
 | E37 | Heliocentric crossings (`helioCrossing`) | geometric: ≤ 0.05 s for Mercury to Mars, 0.4 s for Jupiter and Saturn, 12 minutes for Uranus, 6 for Neptune and 22 s for Pluto, 7 minutes for Chiron; apparent: up to 4 s more | Differences of the positions (E1, E20): Uranus moves 0.012° a day. At the moment found, the body is on the longitude to 0.0001″. |
 
+## Formulas (13,141 BCE – AD 17,139)
+
+Apparent geocentric longitudes by formula against the packs, 3,500 random moments per body, 500 in each of
+seven spans (rms in the worst span / greatest anywhere):
+
+| Body | rms | greatest | | Body | rms | greatest |
+|---|---|---|---|---|---|---|
+| Sun | 0.05″ | 0.16″ | | Saturn | 0.32″ | 1.24″ |
+| Moon | 0.57″ | 2.1″ | | Uranus | 0.17″ | 0.58″ |
+| Mercury | 0.05″ | 0.24″ | | Neptune | 0.17″ | 0.62″ |
+| Venus | 0.11″ | 0.83″ | | Pluto | 0.11″ | 0.42″ |
+| Mars | 0.07″ | 0.53″ | | True node | 4.9″ | 21″ |
+| Jupiter | 0.32″ | 1.05″ | | Osculating apogee | 18″ | 99″ |
+
+With 1,200 more moments in the century around each join and at each end: Moon up to 3.0″, Venus 1.2″; in the
+very first and last decades Neptune 1.9″, Jupiter 1.9″, Saturn 2.2″; at the joins every planet below 1″. Seven
+solar and seven lunar eclipses across the span: greatest eclipse within 2 s, same kind. Equinoxes within 2 s,
+sunrise within 0.01 s, the Ascendant identical.
+
+Swiss Ephemeris' Moshier mode, which covers 3000 BCE – AD 3000, against the same packs (geometric longitudes, 400 moments per span, greatest
+difference): AD 1000–3000 Moon 12″, Jupiter 2.9″, Pluto 30″, others up to 10″; 1000 BCE – AD 1000 Moon 179″;
+3000–1000 BCE Moon 581″, Mars 2,360″. Much of that is the age of its source, JPL DE404 (1990s), above all
+the Moon's tidal acceleration; and its inner planets are fitted from 1350 BCE only.
+
 ## JPL kernels
 
 Read against JPL Horizons at TT 2460000.5, astrometric: Io, Callisto and Jupiter's centre from

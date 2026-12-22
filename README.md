@@ -21,7 +21,7 @@ scales and sidereal (ayanamsa) modes, from **13,141 BCE to AD 17,139**
   It contains no Swiss Ephemeris code or data. How that API treats its flags was matched
   black-box, by comparing outputs.
 
-Status: complete and validated (see [docs/VALIDATION.md](docs/VALIDATION.md)); version 0.2.0;
+Status: complete and validated (see [docs/VALIDATION.md](docs/VALIDATION.md)); version 0.3.0;
 licensed under [Apache-2.0](#licensing).
 
 ---
@@ -365,6 +365,28 @@ of `manifest.json` that ships with your app, not one fetched alongside the packs
 damaged download is rejected. A release's files are never replaced: a new build of the packs gets
 a new release tag.
 
+### Without any data: formulas
+
+The planets and the Moon can also come from formulas inside the library, over the same time as the full
+set of packs (13,141 BCE – AD 17,139) and with no pack at all. They are approximate: against the packs the
+Sun is within 0.2″, the planets within about 1″ (2″ in the first and last decades), the Moon within about 3″
+(typically 0.5″), the true node within about 20″ and the osculating apogee within about 100″. They are off
+unless asked for:
+
+```dart
+// Packs where there are some, formulas elsewhere:
+final eph = VjEphemeris.fromBytes(packs: packs, starsCsv: stars, formulas: FormulaUse.whenMissing);
+if (eph.isApproximate(et)) print('approximate');   // also: returnFlags & SeFlag.approximate
+
+// No data at all:
+final small = VjEphemeris.fromFormulas(starsCsv: stars);
+```
+
+Houses, eclipses, risings, crossings and the rest work on them too. Chiron, Pholus and the asteroids
+still need their packs. A place takes about 0.3 ms, several times longer than from a pack. The tables
+(0.9 MB) are five sets of about 6,000 years, joined in 7030 BCE, 1010 BCE, AD 5009 and AD 11,029; one calculation
+never mixes two sets, so speeds have no jump there, and places shift by no more than the errors above.
+
 ### Pack layout
 
 Pack *i* covers TDB JD `[2451545 + 36864·i, 2451545 + 36864·(i+1))`, about 101 years. That is a
@@ -420,6 +442,11 @@ python3 -I tool/make_manifest.py packs/small
 # 2c. The Moon's series and the Saros table, from the packs
 dart run tool/fit_moon.dart > lib/src/vj/moon_series.dart
 dart run tool/gen_saros.dart packs
+
+# 2d. The formulas, from the packs: SET (0–4) BODY TERMS as in docs/DATA_SOURCES.md; some 40 minutes in all
+dart compile exe tool/fit_series.dart -o /tmp/fit_series
+/tmp/fit_series fit 2 1 200 /tmp/series   # … and the other sets and bodies
+/tmp/fit_series write /tmp/series > lib/src/vj/series_table.dart
 
 # 3. ERFA tables (from a checkout of github.com/liberfa/erfa)
 git clone --depth 1 https://github.com/liberfa/erfa .ephe-src/erfa
@@ -510,6 +537,7 @@ To refresh the observed part, re-run `tool/gen_deltat.py` with a new IERS `final
 | `lib/src/phenomena.dart`, `names.dart`, `coordinates.dart` | Phases and magnitudes; names; coordinate turns |
 | `lib/src/spk.dart` | JPL kernels (SPK types 1, 2, 3, 21) |
 | `lib/src/vj/orbits.dart`, `moon_series.dart`, `fictitious.dart` | Orbital elements, the Moon's natural apsides (generated series), hypothetical bodies |
+| `lib/src/vj/series.dart`, `series_table.dart` | Planets and Moon by formula (generated table) |
 | `lib/src/vj/stars.dart` | Star catalogue and space motion |
 | `lib/src/vj/ayanamsa_modes.dart` | Sidereal mode definitions |
 | `lib/src/vj/deltat.dart`, `deltat_tables.dart` | ΔT model and data (generated) |
@@ -553,7 +581,7 @@ include or depend on.
   asteroids and planetary moons need JPL kernels. Magnitudes of such asteroids need H and G
   (`phenomena(..., h:, g:)`).
 - UTC knows the leap seconds announced so far; add later ones with `addLeapSecond`.
-- Not provided: older precession and nutation models, Moshier's ephemeris, reading of `.se1` files
+- Not provided: older precession and nutation models, Moshier's ephemeris (there are [formulas](#without-any-data-formulas) of our own), reading of `.se1` files
   ([docs/SWE_API.md](docs/SWE_API.md)).
 - Outside 1600–2100 the real uncertainty of ΔT (minutes in antiquity, hours by 3000 BCE)
   dominates. Planet positions stay good; the Lagna, houses and Moon timing do not.

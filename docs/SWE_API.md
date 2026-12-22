@@ -71,4 +71,6 @@ No counterpart, on purpose:
   Horizons' 1980 nutation: older models. This package has one set of current ones.
 - The centisecond and radian helpers (`swe_csnorm`, `swe_difcs2n`, `swe_cs2degstr`, `swe_radnorm`, …):
   integer storage and text formats of C programs.
-- Moshier's ephemeris and the reading of `.se1` files.
+- Moshier's ephemeris (`SEFLG_MOSEPH`): `VjEphemeris.fromFormulas` and `FormulaUse` do the same with formulas of
+  our own; results carry the same bit, as `SeFlag.approximate`.
+- The reading of `.se1` files.
