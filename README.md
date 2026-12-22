@@ -22,24 +22,51 @@ scales and sidereal (ayanamsa) modes, from **13,141 BCE to AD 17,139**
   black-box, by comparing outputs.
 
 Status: complete and validated (see [docs/VALIDATION.md](docs/VALIDATION.md)); version 0.3.0;
-licensed under [Apache-2.0](#licensing).
+licensed under [Apache-2.0](#licensing). What came with each version: [Version history](#version-history).
 
 ---
 
 ## Contents
 
-1. [Accuracy at a glance](#accuracy-at-a-glance)
-2. [Quick start](#quick-start)
-3. [API](#api)
-4. [Sidereal modes (ayanamsas)](#sidereal-modes-ayanamsas)
-5. [Data packs](#data-packs)
-6. [Rebuilding everything from the sources](#rebuilding-everything-from-the-sources)
-7. [How it works](#how-it-works)
-8. [Repository layout](#repository-layout)
-9. [Testing](#testing)
-10. [Limitations and known differences](#limitations-and-known-differences)
-11. [Licensing](#licensing)
-12. [Acknowledgements](#acknowledgements)
+1. [What it calculates](#what-it-calculates)
+2. [Accuracy at a glance](#accuracy-at-a-glance)
+3. [Quick start](#quick-start)
+4. [Examples](#examples)
+5. [API](#api)
+6. [Sidereal modes (ayanamsas)](#sidereal-modes-ayanamsas)
+7. [Data packs](#data-packs)
+8. [Without any data: formulas](#without-any-data-formulas)
+9. [Rebuilding everything from the sources](#rebuilding-everything-from-the-sources)
+10. [How it works](#how-it-works)
+11. [Repository layout](#repository-layout)
+12. [Testing](#testing)
+13. [Limitations and known differences](#limitations-and-known-differences)
+14. [Version history](#version-history)
+15. [Licensing](#licensing)
+16. [Acknowledgements](#acknowledgements)
+
+---
+
+## What it calculates
+
+| Area | What there is |
+|---|---|
+| **Positions** | Sun, Moon, Mercury to Pluto and the Earth, with speeds; seen from the Earth's centre, a place on the Earth, the Sun, the solar system's barycentre or another body; ecliptic, equatorial or Cartesian; of date, J2000 or ICRS; apparent, astrometric or geometric |
+| **Lunar points** | Mean and true node; mean, osculating and natural apogee (Lilith); natural perigee |
+| **More bodies** | Chiron, Pholus, Ceres, Pallas, Juno, Vesta; any numbered asteroid, planetary moons and planet centres from JPL kernels; 19 hypothetical bodies, and your own |
+| **Fixed stars** | 3,644 stars with full space motion, by name or designation |
+| **Sidereal** | 47 predefined ayanamsas, a user-defined one, any star held at any longitude, projection on the solar system's plane |
+| **Houses** | 25 systems, cusp speeds, house positions, Gauquelin sectors, houses from a sidereal time |
+| **Orbits and phases** | Kepler elements, nodes and apsides, greatest and least distance; phase, elongation, disc, magnitude |
+| **Searches** | When any body reaches a longitude (seen from the Earth or the Sun), the Moon's node crossings, and any angle you can write as a function |
+| **Eclipses** | Solar and lunar eclipses and occultations of planets and stars, anywhere or at a place: kind, magnitude, contacts, path, Saros series |
+| **Horizon** | Rise, set, transits, twilights, refraction, raised horizons, azimuth and altitude |
+| **Visibility** | First and last sights of planets, stars and the Moon; limiting magnitude; Yallop's crescent criterion |
+| **Time** | ΔT from 720 BCE observations to today's, UTC with leap seconds, time zones, sidereal time, equation of time |
+| **Without data files** | The same calculations from built-in formulas, marked approximate |
+
+Against the Swiss Ephemeris 2.10 API, every public function has a counterpart or a stated reason for
+having none: [docs/SWE_API.md](docs/SWE_API.md).
 
 ---
 
@@ -57,7 +84,8 @@ licensed under [Apache-2.0](#licensing).
 | Saros series and members vs SE | no mismatch |
 | Sunrise/sunset/transit vs SE | 0.004–0.05 s |
 | 540 random whole charts (1850–2050) vs an SE-based run | Lagna 0.0035″, Moon 0.014″, planets < 0.01″ |
-| Speed | ~20–60 µs per position with speeds (JIT, Apple M-series) |
+| Formulas (no packs) vs the packs, over all 30,000 years | planets within about 1″ (2″ at the very ends), Moon 3″; [table](#how-good-they-are) |
+| Speed | ~20–60 µs per position with speeds (JIT, Apple M-series); ~0.3 ms by formula |
 
 Details and every measured difference, with its cause: [docs/VALIDATION.md](docs/VALIDATION.md).
 
@@ -145,6 +173,98 @@ final rise = eph.riseTrans(ut, SeConst.sunBody, SeFlag.swieph | SeFlag.truePos, 
 
 ---
 
+## Examples
+
+All of these, and more, run in [`example/veda_ephemeris_example.dart`](example/veda_ephemeris_example.dart)
+(`dart run example/veda_ephemeris_example.dart` from the repository's root). They use `eph`, `ut` and `et`
+from the quick start, and:
+
+```dart
+const geo = (lon: 81.1333, lat: 16.1667, alt: 0.0);          // east, north, metres
+final from = eph.julday(2026, 1, 1, 0);                       // 1 January 2026, 0h UT
+```
+
+### Other places to look from, other frames
+
+```dart
+eph.calc(et, SeBody.mars, SeFlag.helctr | SeFlag.j2000);      // from the Sun, equinox of J2000
+eph.calc(et, SeBody.moon, SeFlag.equatorial);                 // right ascension and declination
+eph.calcFrom(et, SeBody.earth, SeBody.jupiter, 0);            // the Earth seen from Jupiter
+eph.setTopo(geo);
+eph.calc(et, SeBody.moon, SeFlag.topoctr);                    // from a place on the Earth
+eph.fixstar('Spica', et, 0);
+```
+
+### Orbits and phases
+
+```dart
+final o = eph.orbitalElements(et, SeBody.mars, 0);            // o.semiMajorAxis, o.eccentricity, …
+final n = eph.nodesApsides(et, SeBody.mars, 0, method: NodeMethod.osculating);
+final ph = eph.phenomena(et, SeBody.venus, 0);                // ph.phase, ph.elongation, ph.magnitude
+```
+
+### When does it happen?
+
+```dart
+final equinox = eph.crossingUt(SeBody.sun, 0, from, 0);       // Sun at 0° Aries: 2026-03-20 14:45:58 UT
+final node = eph.moonNodeCrossingUt(from, 0);                 // node.jdUt, node.ascending
+
+// Any angle of your own; here the next full Moon (Terrestrial Time in and out):
+double elongation(double jd) =>
+    norm360(eph.calc(jd, SeBody.moon, 0).longitude - eph.calc(jd, SeBody.sun, 0).longitude);
+final full = AngleSearch.next(elongation, 180, from + eph.deltaT(from), stepDays: 1);
+eph.ttToUt(full);                                             // 2026-01-03 10:02:55 UT
+```
+
+### Eclipses and occultations
+
+```dart
+final e = eph.solarEclipse(from, types: Ecl.total);           // 2026-08-12 17:45:57 UT
+final path = eph.solarEclipseWhere(e.maximum)!;               // greatest at 65.2° N, 25.2° W
+
+const madrid = (lon: -3.7038, lat: 40.4168, alt: 650.0);
+final here = eph.solarEclipseAt(from, madrid)!;               // here.maximum, here.firstContact, …
+print('${here.aspect.magnitude}, Saros ${here.aspect.saros!.series}');      // 0.999, Saros 126
+
+eph.lunarEclipse(from).aspect.umbralMagnitude;                // 1.151 on 2026-03-03
+eph.lunarOccultation(from, SeBody.venus)!.maximum;            // the Moon covers Venus: 2026-06-17
+```
+
+`kind` is a sum of the `Ecl` bits: `e.kind & Ecl.total != 0`. Add `backward: true` for the last one before
+a moment.
+
+### Horizon and visibility
+
+```dart
+eph.riseTrans(from, SeBody.sun, 0, SeConst.calcRise, geo);                              // sunrise
+eph.riseTrans(from, SeBody.sun, 0, SeConst.calcRise | SeConst.bitAstroTwilight, geo);   // dawn
+eph.heliacalEvent(from, geo, SeBody.venus, HeliacalEvent.morningFirst)?.best;           // 2026-10-30
+eph.gauquelinSector(from, SeBody.venus, 0, SectorMethod.withLatitude, geo);
+```
+
+`riseTrans` gives `null` where the body does not rise or set. `heliacalEvent` takes the air (`Air`) and
+the observer's eye (`Eye`) too.
+
+### Time
+
+```dart
+final t = eph.utcToJd(2016, 12, 31, 23, 59, 60.5);            // inside a leap second: t.tt, t.ut1
+eph.ttToUtc(t.tt);                                            // 23:59:60.5 again
+eph.equationOfTime(from) * 1440;                              // −3.33 minutes
+eph.siderealTime(from);                                       // Greenwich, hours
+```
+
+### Errors
+
+| Thrown | When |
+|---|---|
+| `VjeRangeError` | No loaded pack covers the moment, and formulas are off or do not reach it; also Chiron, Pholus and the asteroids 17–20 without their pack. `jdTdb` tells which pack to load |
+| `EphemerisException` | Unknown star, unsupported flag or body, an asteroid or moon without its JPL kernel |
+| `ArgumentError` | An argument outside its range; `housePos` where the system has no answer near the poles |
+| `CrossingNotFound` | A search that never reaches its target |
+
+---
+
 ## API
 
 Everything is exported from `package:veda_ephemeris/veda_ephemeris.dart`.
@@ -192,9 +312,22 @@ Functions: `cotrans` (ecliptic ⇄ equator, with speeds), `angleDifference`, `an
 `splitSexagesimal`, `dayOfWeek`, `refracExtended`, `standardPressure`, `bodyName`, `bodyRadiusKm`,
 `sidModeName`, `houseSystemName`.
 
-Flags (`SeFlag`): `speed`; `truePos` (geometric: no light time, aberration or deflection), `noAberr`,
-`noGDefl`, `astrometric` (both); `noNut`, `j2000`, `icrs`; `helctr`, `baryctr`, `topoctr`; `equatorial`,
-`sidereal`; `xyz`, `radians`.
+### Flags (`SeFlag`)
+
+Combine with `|`; 0 gives the apparent geocentric place on the true ecliptic and equinox of date.
+
+| Flag | Effect |
+|---|---|
+| `speed` | Speeds per day in `values[3..5]` |
+| `helctr`, `baryctr`, `topoctr` | Seen from the Sun, the solar system's barycentre, the place given to `setTopo` |
+| `truePos` | Geometric place: no light time, aberration or deflection |
+| `noAberr`, `noGDefl`, `astrometric` | Without aberration; without the Sun's light deflection; without both |
+| `noNut` | Mean equinox and equator of date |
+| `j2000`, `icrs` | Equinox of J2000; without the bias between ICRS and J2000 |
+| `equatorial` | Right ascension and declination |
+| `sidereal` | Longitudes in the current sidereal mode |
+| `xyz`, `radians` | Cartesian coordinates in AU; angles in radians |
+| `approximate` | Only in `CalcResult.returnFlags`: the place came from formulas |
 
 ### Bodies
 
@@ -240,8 +373,7 @@ Semantics worth knowing (they match the Swiss Ephemeris API's behaviour):
   mean apogee distance; it includes nutation unless `noNut`.
 - `riseTrans` takes the standard pressure of the observer's height unless `pressure` is given.
 - `riseTrans` honours `truePos` (Swiss Ephemeris 2.10 ignores it there; 2.02 honoured it).
-- A moment that no loaded pack covers throws `VjeRangeError` (its `jdTdb` says which pack to
-  load). Other errors (unknown star, unsupported flag or body) throw `EphemerisException`.
+- What is thrown when: [Errors](#errors).
 
 ### Lower level
 
@@ -320,6 +452,8 @@ mode's epoch; modes 18–20 and 34 always do, latitude included, unless `SeConst
 
 ## Data packs
 
+(To calculate with no packs at all, see [Without any data: formulas](#without-any-data-formulas).)
+
 | Folder | Packs | Span | Size | Meant for |
 |---|---|---|---|---|
 | [`packs/`](packs/) | all 300 | 13,141 BCE – AD 17,139 | 178 MB | the complete ephemeris; servers; download-on-demand sources |
@@ -333,7 +467,8 @@ without a jump (they differ by up to ~30,000 km for Uranus there); all others co
 
 [`packs/manifest.json`](packs/manifest.json) lists every pack's range, JPL source and SHA-256
 (`test/full_range_test.dart` checks them). Load any subset: a `VjeStore` picks the pack that
-covers each moment, and a moment outside them throws `VjeRangeError`. A typical app bundles
+covers each moment, and a moment outside them throws `VjeRangeError`, or is
+calculated from [formulas](#without-any-data-formulas) if you allow it. A typical app bundles
 `assets/vje/` and downloads further packs when a user asks for an earlier or later date.
 
 ### Small bodies
@@ -365,28 +500,6 @@ of `manifest.json` that ships with your app, not one fetched alongside the packs
 damaged download is rejected. A release's files are never replaced: a new build of the packs gets
 a new release tag.
 
-### Without any data: formulas
-
-The planets and the Moon can also come from formulas inside the library, over the same time as the full
-set of packs (13,141 BCE – AD 17,139) and with no pack at all. They are approximate: against the packs the
-Sun is within 0.2″, the planets within about 1″ (2″ in the first and last decades), the Moon within about 3″
-(typically 0.5″), the true node within about 20″ and the osculating apogee within about 100″. They are off
-unless asked for:
-
-```dart
-// Packs where there are some, formulas elsewhere:
-final eph = VjEphemeris.fromBytes(packs: packs, starsCsv: stars, formulas: FormulaUse.whenMissing);
-if (eph.isApproximate(et)) print('approximate');   // also: returnFlags & SeFlag.approximate
-
-// No data at all:
-final small = VjEphemeris.fromFormulas(starsCsv: stars);
-```
-
-Houses, eclipses, risings, crossings and the rest work on them too. Chiron, Pholus and the asteroids
-still need their packs. A place takes about 0.3 ms, several times longer than from a pack. The tables
-(0.9 MB) are five sets of about 6,000 years, joined in 7030 BCE, 1010 BCE, AD 5009 and AD 11,029; one calculation
-never mixes two sets, so speeds have no jump there, and places shift by no more than the errors above.
-
 ### Pack layout
 
 Pack *i* covers TDB JD `[2451545 + 36864·i, 2451545 + 36864·(i+1))`, about 101 years. That is a
@@ -412,6 +525,67 @@ except the Moon. Earth = EMB − Moon/(1 + EMRAT).
 
 Segment lengths and degrees were chosen by measurement. Tolerances: 0.0005″ geocentric at each
 body's closest approach, split between the body (0.6) and the Earth (0.4, sized at Venus's 0.26 AU).
+
+---
+
+## Without any data: formulas
+
+The planets and the Moon can also come from formulas inside the library, over the same time as the full
+set of packs (13,141 BCE – AD 17,139) and with no pack at all. They are approximate, and off unless asked for:
+
+```dart
+// Packs where there are some, formulas elsewhere:
+final eph = VjEphemeris.fromBytes(packs: packs, starsCsv: stars, formulas: FormulaUse.whenMissing);
+if (eph.isApproximate(et)) print('approximate');   // also: returnFlags & SeFlag.approximate
+
+// No data at all:
+final small = VjEphemeris.fromFormulas(starsCsv: stars);
+```
+
+| `FormulaUse` | Effect |
+|---|---|
+| `never` (default) | Packs only; a moment outside them throws `VjeRangeError` |
+| `whenMissing` | Packs where they are loaded, formulas elsewhere |
+| `always` | Formulas everywhere, even where a pack is loaded |
+
+Houses, eclipses, risings, crossings and the rest work on them too. Chiron, Pholus and the asteroids
+still need their packs. A place takes about 0.3 ms, several times longer than from a pack.
+
+### How good they are
+
+Apparent geocentric longitudes against the packs, 3,500 random moments per body over the whole time (rms in
+the worst of seven spans, and the greatest difference found):
+
+| Body | rms | greatest | | Body | rms | greatest |
+|---|---|---|---|---|---|---|
+| Sun | 0.05″ | 0.16″ | | Saturn | 0.32″ | 1.24″ |
+| Moon | 0.57″ | 2.1″ | | Uranus | 0.17″ | 0.58″ |
+| Mercury | 0.05″ | 0.24″ | | Neptune | 0.17″ | 0.62″ |
+| Venus | 0.11″ | 0.83″ | | Pluto | 0.11″ | 0.42″ |
+| Mars | 0.07″ | 0.53″ | | True node | 4.9″ | 21″ |
+| Jupiter | 0.32″ | 1.05″ | | Osculating apogee | 18″ | 99″ |
+
+Near the joins and the ends the Moon reaches 3.0″ and Venus 1.2″, and in the very first and last decades
+Jupiter and Neptune 1.9″ and Saturn 2.2″. The mean node and the Ascendant do not change at all; eclipses and
+equinoxes stay within 2 s and sunrise within 0.01 s.
+
+For comparison, Swiss Ephemeris' own formula mode (after Moshier), which covers 3000 BCE – AD 3000, against
+the same packs: the Moon up to 12″ in AD 1000–3000 and up to 581″ before 1000 BCE
+([docs/VALIDATION.md](docs/VALIDATION.md)).
+
+### How they are made
+
+They are this project's own, fitted to its JPL packs by [`tool/fit_series.dart`](tool/fit_series.dart).
+Nothing of Moshier's program, which is under the GPL, was used.
+
+- **Planets:** the six elements of the osculating orbit (about the Sun up to Mars, about the solar system's
+  barycentre from Jupiter on) are polynomials in time plus 60 to 260 periodic terms. The fit finds the
+  periods one after another in the spectrum of what is left; each amplitude may itself change with time.
+- **Moon:** longitude, latitude and distance in the arguments of the lunar theory, some 200 terms, then some
+  200 more found as for the planets.
+- **Five sets** of 6,200 years cover the span, joined in 7030 BCE, 1010 BCE, AD 5009 and AD 11,029. One
+  calculation never mixes two sets, or a set and a pack, so speeds have no jump at a join, and places shift by no
+  more than the errors above. The tables take 0.9 MB of source code.
 
 ---
 
@@ -506,6 +680,16 @@ also by Yallop's criterion. Such predictions are good to a day or two at best: t
 **Rise/set:** an altitude-crossing search with horizontal parallax; upper limb, centre or lower limb;
 refraction (Saemundsson), a raised or dipped horizon, twilights, and stars.
 
+**Nodes and apsides:** the mean lunar node and apogee follow the published ELP2000-85 elements; the true node
+and the osculating apogee come from the Moon's position and velocity at the moment. The natural apogee and
+perigee are series fitted to the actual passages of the Moon in the packs (`tool/fit_moon.dart`). Planetary
+mean elements are those of Simon et al. 1994.
+
+**Chiron and Pholus:** JPL Horizons gives them for 1600–2500; outside, their orbits are integrated here
+(`tool/integrate.dart`, Gauss–Legendre of order 16) with the planets of the packs.
+
+**Saros:** the series are worked out from the packs (`tool/gen_saros.dart`) and numbered after van den Bergh.
+
 ### ΔT
 
 | Span | Source |
@@ -544,9 +728,10 @@ To refresh the observed part, re-run `tool/gen_deltat.py` with a new IERS `final
 | `assets/vje/` | Bundled packs, 1798–2403, with the small bodies' |
 | `assets/stars/stars.csv` | 3,644 stars (Bayer/Flamsteed/IAU names) |
 | `packs/` | The complete set: 300 packs and `manifest.json` (range, source, SHA-256 of each); also on the `packs-v1` release; `packs/small/`: 19 packs of small bodies, also on the `small-packs-v1` release |
-| `tool/` | `spk.dart` (JPL SPK/DAF reader), `fit.dart`, `build_vje.dart`, `build_small.dart` with `integrate.dart` (the Centaurs' orbits), and the table generators |
+| `tool/` | `spk.dart` (JPL SPK/DAF reader), `fit.dart`, `build_vje.dart`, `build_small.dart` with `integrate.dart` (the Centaurs' orbits), `fit_series.dart` (the formulas), `fit_moon.dart` (natural apsides), `gen_saros.dart`, and the other table generators |
+| `example/` | The examples above as one program |
 | `third_party/` | Licence notices of ERFA (BSD-3) and Skyfield (MIT) |
-| `docs/` | `SWE_API.md` (each Swiss Ephemeris call and its counterpart), `DATA_SOURCES.md` (every input and its terms), `VALIDATION.md` (all checks and differences) |
+| `docs/` | `ROADMAP.md` (the stages of the work), `SWE_API.md` (each Swiss Ephemeris call and its counterpart), `DATA_SOURCES.md` (every input and its terms), `VALIDATION.md` (all checks and differences) |
 
 ---
 
@@ -561,6 +746,7 @@ flutter analyze
 - `test/vje_test.dart`: the bundled packs cover 1798–2403 without gaps.
 - `test/full_range_test.dart`: the 300 packs match the manifest, cover 13,141 BCE – AD 17,139
   without gaps, and agree at every pack boundary.
+- `test/formulas_test.dart`: the formulas against the packs in every era, at the joins and with no pack at all.
 - `test/vj_deltat_test.dart`: ΔT anchors and smooth joins.
 - `test/reference_test.dart`: the reference chart, golden values, every house system, errors.
 - `test/orbits_test.dart`, `phenomena_test.dart`, `small_bodies_test.dart`, `eclipses_test.dart`,
@@ -588,6 +774,37 @@ include or depend on.
 - Each difference from Swiss Ephemeris (JPL version, the mean-node theory, far-era obliquity and
   sidereal time, ΔT model, a few ayanamsa constants, refraction above 5°, the topocentric Moon) is
   measured and explained in [docs/VALIDATION.md](docs/VALIDATION.md).
+
+---
+
+## Version history
+
+**0.3.0** (`53108d0`): calculation without data files
+- Formulas for the Sun, Moon and planets over the whole span of the packs: `FormulaUse`,
+  `VjEphemeris.fromFormulas`, `isApproximate`, `SeFlag.approximate`.
+- Off by default, so nothing changes for code written for 0.2.0.
+
+**0.2.0** (`9061ee0`): the full feature set of a professional ephemeris, in eleven [stages](docs/ROADMAP.md)
+- Places from the Sun, the barycentre or another body; J2000, ICRS, Cartesian and radian output.
+- Osculating and natural lunar apsides; nodes, apsides, elements and distances of the planets.
+- Phases, magnitudes, discs; every predefined ayanamsa; every house system, cusp speeds, Gauquelin sectors.
+- UTC and leap seconds, local times, a ΔT of your own; twilights, disc options and raised horizons for risings.
+- Eclipses and occultations with Saros series; heliacal events and limiting magnitude.
+- Chiron, Pholus and four asteroids in packs (release `small-packs-v1`); JPL kernels; hypothetical bodies.
+- Heliocentric crossings, and a UT form of every call.
+- Fixed: the Sun's radius in risings; the sidereal time and equinox of `noNut` houses; `crossing` gave up after
+  11 years, before a return of Saturn.
+- To mind when upgrading: star magnitudes are V instead of Hipparcos' Hp, and other implementations of the
+  `Ephemeris` interface must add its new members.
+
+**Before 0.2.0**
+- Sidereal modes held by any star, and searches for crossings (`d636e4e`).
+- Mean Lilith, `housePos`, further ayanamsas and house systems; fixes to the true node and to houses inside
+  the polar circles (`4a7f119`).
+- All 300 packs, with DE441 and DE442 joined without a jump (`8971769`, release `packs-v1`).
+
+**0.1.0** (`4b32aef`): the first version
+- JPL packs, apparent places, fixed stars, houses, rise and set, ΔT and the first sidereal modes.
 
 ---
 
