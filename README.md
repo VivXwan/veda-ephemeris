@@ -357,7 +357,9 @@ Every pack and `manifest.json` are attached to the [`packs-v1` release](https://
 https://github.com/VivXwan/veda-ephemeris/releases/download/packs-v1/<file>
 ```
 
-for example `…/packs-v1/vje_m005.vje`. The links redirect to GitHub's download servers and support
+for example `…/packs-v1/vje_m005.vje`. The [small-body packs](#small-bodies) and their own
+`manifest.json` are on the [`small-packs-v1` release](https://github.com/VivXwan/veda-ephemeris/releases/tag/small-packs-v1)
+in the same way (`…/releases/download/small-packs-v1/small_chiron.vje`). The links redirect to GitHub's download servers and support
 HTTP range requests, so interrupted downloads can resume. Check each file's SHA-256 against a copy
 of `manifest.json` that ships with your app, not one fetched alongside the packs, so a changed or
 damaged download is rejected. A release's files are never replaced: a new build of the packs gets
@@ -513,7 +515,7 @@ To refresh the observed part, re-run `tool/gen_deltat.py` with a new IERS `final
 | `lib/src/vj/deltat.dart`, `deltat_tables.dart` | ΔT model and data (generated) |
 | `assets/vje/` | Bundled packs, 1798–2403, with the small bodies' |
 | `assets/stars/stars.csv` | 3,644 stars (Bayer/Flamsteed/IAU names) |
-| `packs/` | The complete set: 300 packs and `manifest.json` (range, source, SHA-256 of each); also on the `packs-v1` release; `packs/small/`: 19 packs of small bodies |
+| `packs/` | The complete set: 300 packs and `manifest.json` (range, source, SHA-256 of each); also on the `packs-v1` release; `packs/small/`: 19 packs of small bodies, also on the `small-packs-v1` release |
 | `tool/` | `spk.dart` (JPL SPK/DAF reader), `fit.dart`, `build_vje.dart`, `build_small.dart` with `integrate.dart` (the Centaurs' orbits), and the table generators |
 | `third_party/` | Licence notices of ERFA (BSD-3) and Skyfield (MIT) |
 | `docs/` | `SWE_API.md` (each Swiss Ephemeris call and its counterpart), `DATA_SOURCES.md` (every input and its terms), `VALIDATION.md` (all checks and differences) |
