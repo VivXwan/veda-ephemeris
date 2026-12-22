@@ -83,13 +83,37 @@ void main() {
   });
 
   test('every house system and the plane option run', () {
-    for (final h in ['O', 'P', 'K', 'R', 'C', 'X', 'T', 'B']) {
+    for (final h in ['O', 'P', 'K', 'R', 'C', 'X', 'T', 'B', 'E', 'A', 'D', 'V', 'W', 'N', 'S']) {
       final r = e.houses(ut, geo.lat, geo.lon, h);
       expect(r.cusps.sublist(1).every((c) => c >= 0 && c < 360), isTrue, reason: h);
     }
     e.setSidMode(SeConst.sidmLahiri | SeConst.sidbitSsyPlane);
     expect(e.calc(et, 0, flags | SeFlag.sidereal).latitude, isNot(closeTo(0, 0.01))); // Sun off the plane
     e.setSidMode(SeConst.sidmLahiri);
+  });
+
+  test('equal-type houses and Sripati', () {
+    final o = e.houses(ut, geo.lat, geo.lon, 'O');
+    final asc = o.ascmc[0], mc = o.ascmc[1];
+    double c1(String h) => e.houses(ut, geo.lat, geo.lon, h).cusps[1];
+    double arc(double a, double b) => ((b - a) % 360 + 360) % 360;
+    expect(c1('E'), closeTo(asc, 1e-12));
+    expect(c1('A'), closeTo(asc, 1e-12));
+    expect(e.houses(ut, geo.lat, geo.lon, 'D').cusps[10], closeTo(mc, 1e-9));
+    expect(c1('V'), closeTo((asc - 15) % 360, 1e-9));
+    expect(c1('W'), (asc ~/ 30) * 30.0);
+    expect(c1('N'), 0.0);
+    for (final h in ['E', 'D', 'V', 'W', 'N']) {
+      final c = e.houses(ut, geo.lat, geo.lon, h).cusps;
+      for (var k = 1; k < 12; k++) {
+        expect(arc(c[k], c[k + 1]), closeTo(30, 1e-9), reason: '$h $k');
+      }
+    }
+    final s = e.houses(ut, geo.lat, geo.lon, 'S').cusps;
+    for (var k = 1; k <= 12; k++) {
+      final prev = o.cusps[k == 1 ? 12 : k - 1];
+      expect(arc(prev, s[k]), closeTo(arc(prev, o.cusps[k]) / 2, 1e-9), reason: 'S $k');
+    }
   });
 
   test('outside the loaded packs: a clear error', () {

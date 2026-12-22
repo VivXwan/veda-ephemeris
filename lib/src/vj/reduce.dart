@@ -105,6 +105,13 @@ final class Reducer {
     return (pos: [for (final v in s.pos) v / auKm], vel: [for (final v in s.vel) v / auKm]);
   }
 
+  /// Geometric geocentric Moon (ICRS) at TT [jdTt]: position (AU) and the
+  /// velocity (AU/day) of the same polynomials, exact where segments join.
+  ({Vec3 pos, Vec3 vel}) geocentricMoon(double jdTt) {
+    final m = store.state(VjeBody.moon, _frame(jdTt).tdb);
+    return (pos: [for (final v in m.pos) v / auKm], vel: [for (final v in m.vel) v / auKm]);
+  }
+
   /// Geocentric (or topocentric, with [observer]: ICRS offset from the
   /// geocentre in AU, and its velocity in AU/day) place of [t] at TT [jdTt].
   Place place(VjTarget t, double jdTt, Corrections c, {Vec3? observer, Vec3? observerVel}) {

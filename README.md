@@ -49,7 +49,7 @@ licensed under [Apache-2.0](#licensing).
 | Reference chart (4 Apr 1970, Machilipatnam, True Lahiri) | ayanamsa, Lagna, sidereal time, sunrise, sunset exact to the published precision |
 | vs Swiss Ephemeris 2.10.03, Sun–Saturn, 1950–2050, every flag set | 0.002–0.007″ (Jupiter 0.017″: newer JPL data here) |
 | Fixed stars vs SE (both on Hipparcos 2007) | 0.0016″ |
-| All eight house systems and ARMC vs SE | 0.005″ |
+| All fourteen house systems and ARMC vs SE | 0.005″ |
 | Sunrise/sunset/transit vs SE | 0.004–0.05 s |
 | 540 random whole charts (1850–2050) vs an SE-based run | Lagna 0.0035″, Moon 0.014″, planets < 0.01″ |
 | Speed | ~20–60 µs per position with speeds (JIT, Apple M-series) |
@@ -155,13 +155,14 @@ Everything is exported from `package:veda_ephemeris/veda_ephemeris.dart`.
 | `fixstar(name, jdEt, flags)` | Fixed star, by name (`Spica`), designation (`,alVir`, `,67Vir`) or both (`Spica,alVir`) |
 | `setSidMode(mode)` / `getAyanamsa(jdEt)` | Sidereal mode, and its **mean** ayanamsa (no nutation) |
 | `houses(jdUt, lat, lonEast, hsys)` | Cusps 1–12 (`cusps[1..12]`) and `ascmc` = [Asc, MC, ARMC, vertex, equatorial ascendant, …] |
+| `housePos(jdUt, lat, lonEast, hsys, bodyLon, bodyLat)` | House position 1 ≤ p < 13 of a tropical ecliptic place (4.5 = middle of house 4). Placidus, Koch, Regiomontanus, Campanus, Polich–Page, Alcabitius and axial rotation use the body's latitude. Throws `ArgumentError` where the system has no answer near the poles |
 | `riseTrans(jdUt, body, flags, rsmi, geo, {pressure, temperature})` | Next rise / set / upper or lower transit after `jdUt`, or `null` (circumpolar) |
 | `azalt(...)` / `azaltRev(...)` | Ecliptic or equatorial ⇄ horizon (azimuth from the south, towards the west) |
 | `refrac(alt, pressure, temperature, dir)` | Atmospheric refraction, true ⇄ apparent |
 | `setTopo(geo)` | Observer for topocentric positions |
 
 Body numbers: 0 Sun, 1 Moon, 2 Mercury, 3 Venus, 4 Mars, 5 Jupiter, 6 Saturn, 7 Uranus, 8 Neptune,
-9 Pluto, 10 mean lunar node, 11 true (osculating) lunar node.
+9 Pluto, 10 mean lunar node, 11 true (osculating) lunar node, 12 mean lunar apogee (Lilith).
 
 Flags (`SeFlag`): `swieph`, `speed`, `truePos` (geometric: no light time, aberration or deflection),
 `noNut`, `noAberr`, `noGDefl`, `equatorial` (RA/Dec of date), `topoctr`, `sidereal`.
@@ -171,6 +172,8 @@ Semantics worth knowing (they match the Swiss Ephemeris API's behaviour):
 - `sidereal` longitudes are measured from the **mean** equinox: tropical (no nutation) − ayanamsa.
 - `equatorial` output ignores `sidereal`: RA/Dec on the mean equator of date.
 - The mean node includes nutation unless `noNut`; the true node is osculating.
+- Mean Lilith is the apogee of the mean lunar orbit, on that orbit (latitude up to ±5.15°), at the
+  mean apogee distance; it includes nutation unless `noNut`.
 - `riseTrans` honours `truePos` (Swiss Ephemeris 2.10 ignores it there; 2.02 honoured it).
 - A moment that no loaded pack covers throws `VjeRangeError` (its `jdTdb` says which pack to
   load). Other errors (unknown star, unsupported flag or body) throw `EphemerisException`.
@@ -206,15 +209,26 @@ Semantics worth knowing (they match the Swiss Ephemeris API's behaviour):
 | 15 | Hipparchus | −9°20′ at JD 1674484 |
 | 16 | Sassanian | 0° at JD 1927135.8747793 |
 | 17 | Galactic Centre at 0° Sagittarius | apparent Sgr A* (Reid & Brunthaler 2004) |
+| 18 | J2000 | 0° at J2000.0 |
+| 19 | J1900 | 0° at J1900.0 |
+| 20 | B1950 | 0° at B1950.0 |
+| 27 | True Citra | Spica at 180° (0° Libra) |
+| 28 | True Revati | ζ Piscium at 359°50′ (29°50′ Pisces) |
+| 29 | True Pushya (P.V.R. Narasimha Rao) | δ Cancri at 106° (16° Cancer) |
+| 35 | True Mula (Chandra Hari) | λ Scorpii at 240° (0° Sagittarius) |
+| 255 | User-defined | `setSidMode(255, t0: jdTt, ayanT0: degrees)`; add `SeConst.sidbitUserUt` when `t0` is UT |
 
 Each epoch mode is carried to other dates by the "traditional" algorithm: the vernal point's
-motion measured on the ecliptic of the mode's epoch (Vondrák 2011). Star-anchored ayanamsas (True
-Lahiri on Spica, Pushya on δ Cnc, Rohini on Aldebaran, …) are built on top as in the example
-above.
+motion measured on the ecliptic of the mode's epoch (Vondrák 2011). The "True" modes hold the
+star's apparent place (aberration and light deflection, mean ecliptic of date) at its longitude,
+so they need the star catalogue. Other star-anchored ayanamsas (Rohini on Aldebaran, …) can be
+built on top as in the example above.
 
 Option bit `SeConst.sidbitSsyPlane` (0x200): sidereal positions on the solar system's invariable
 plane (Souami & Souchay 2012), counted from the mode epoch's vernal point on that plane plus its
-ayanamsa. This is used, for example, by the Jagannatha ayanamsa.
+ayanamsa. This is used, for example, by the Jagannatha ayanamsa. It acts on modes 0–8,
+14–16 and 255; as in Swiss Ephemeris, other modes ignore it. Modes 18–20 always give coordinates on
+the mean ecliptic of their epoch, latitude included.
 
 ---
 
@@ -334,9 +348,12 @@ window it is the Earth rotation angle minus the equation of the origins, taken f
 Vondrák/nutation matrix as the planets and joined continuously at both ends. This keeps the Lagna
 consistent with the planets over millennia.
 
-**Houses:** Porphyry, Placidus, Koch, Regiomontanus, Campanus, axial rotation, Polich–Page
-(topocentric) and Alcabitius, built from first principles (great-circle constructions and
-semi-arc iterations).
+**Houses:** Porphyry (`O`), Placidus (`P`), Koch (`K`), Regiomontanus (`R`), Campanus (`C`),
+axial rotation (`X`), Polich–Page (topocentric, `T`) and Alcabitius (`B`), built from first
+principles (great-circle constructions and semi-arc iterations); and Sripati (`S`, midway between
+Porphyry cusps), equal from the Ascendant (`E` or `A`), equal from the MC (`D`), Vehlow (`V`),
+whole sign (`W`) and whole sign from Aries (`N`). Inside the polar circles Placidus and Koch
+become Porphyry, and the Ascendant is kept following the MC, as in Swiss Ephemeris.
 
 **Rise/set:** an altitude-crossing search with horizontal parallax, optional disc-centre and
 refraction (Saemundsson/Bennett).
@@ -401,8 +418,8 @@ include or depend on.
 
 ## Limitations and known differences
 
-- Bodies: Sun, Moon, the planets, Pluto and the lunar nodes. No asteroids, centaurs (e.g.
-  Chiron), fictitious bodies, lunar apsides (Lilith) or planetary nodes.
+- Bodies: Sun, Moon, the planets, Pluto, the lunar nodes and mean Lilith. No asteroids, centaurs
+  (e.g. Chiron), fictitious bodies, osculating or interpolated lunar apsides, or planetary nodes.
 - Outside 1600–2100 the real uncertainty of ΔT (minutes in antiquity, hours by 3000 BCE)
   dominates. Planet positions stay good; the Lagna, houses and Moon timing do not.
 - Each difference from Swiss Ephemeris (JPL version, the mean-node theory, far-era obliquity and

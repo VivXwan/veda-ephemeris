@@ -22,6 +22,15 @@ import 'stars.dart';
 /// Mean Earth–Moon distance in AU (shown as the mean node's distance).
 const double meanMoonDistanceAu = 384400 / auKm;
 
+/// Mean eccentricity of the lunar orbit.
+const double meanLunarEccentricity = 0.054900489;
+
+/// Mean inclination of the lunar orbit to the ecliptic (degrees).
+const double meanLunarInclination = 5.1453964;
+
+/// Distance of the mean lunar apogee in AU: a(1 + e).
+const double meanApogeeDistanceAu = meanMoonDistanceAu * (1 + meanLunarEccentricity);
+
 class VjEphemeris implements Ephemeris {
   VjEphemeris(this.store, {this.deltaTModel, this.stars});
 
@@ -104,7 +113,9 @@ class VjEphemeris implements Ephemeris {
     if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
     final p0 = _position(jdEt, body, flags);
     if (flags & SeFlag.speed == 0) return CalcResult([p0.$1, p0.$2, p0.$3, 0, 0, 0], flags);
-    final h = body == 1 || body == 11 ? 0.0005 : 0.005;
+    // The true node depends on the Moon's velocity, which steps very slightly
+    // where data segments join: a wider step keeps that out of its speed.
+    final h = switch (body) { 1 => 0.0005, 11 => 0.05, _ => 0.005 };
     final pm = _position(jdEt - h, body, flags), pp = _position(jdEt + h, body, flags);
     double wrap(double d) => d > 180 ? d - 360 : (d < -180 ? d + 360 : d);
     return CalcResult([
@@ -138,8 +149,8 @@ class VjEphemeris implements Ephemeris {
     // Sidereal output is measured from the mean equinox (no nutation).
     final nutation = flags & SeFlag.noNut == 0 && !sidereal;
     final (double, double, double) p;
-    if (body == 10 || body == 11) {
-      final n = _node(jd, body == 11, nutation);
+    if (body == 10 || body == 11 || body == 12) {
+      final n = body == 12 ? _meanApogee(jd, nutation) : _node(jd, body == 11, nutation);
       p = equatorial ? _eclipticToEquatorial(jd, n, nutation) : n;
     } else {
       final geometric = flags & SeFlag.truePos != 0;
@@ -156,7 +167,7 @@ class VjEphemeris implements Ephemeris {
     }
     // Equatorial output ignores the sidereal zodiac (mean equator of date).
     if (!sidereal || equatorial) return p;
-    if (_ssy) return _onSsyPlane(_eclipticOfDateToIcrs(jd, p));
+    if (_projected) return _onPlane(_eclipticOfDateToIcrs(jd, p));
     return (norm360(p.$1 - getAyanamsa(jd)), p.$2, p.$3);
   }
 
@@ -173,6 +184,19 @@ class VjEphemeris implements Ephemeris {
     return norm360(math.atan2(v[1], v[0]) / dd2r);
   }
 
+  /// Whether sidereal places are projected on a fixed plane.
+  bool get _projected => _ssy || epochEclipticModes.contains(_sidMode);
+
+  (double, double, double) _onPlane(Vec3 icrs) => _ssy ? _onSsyPlane(icrs) : _onEpochEcliptic(icrs);
+
+  /// (lon, lat, dist) on the mean ecliptic and equinox of the mode's epoch.
+  (double, double, double) _onEpochEcliptic(Vec3 icrs) {
+    final m = epochModes[_sidMode]!, epj = julianEpoch(m.t0);
+    final v = mxv(rx(ltpObliquity(epj)), mxv(ltpb(epj), icrs));
+    final r = mod(v);
+    return (norm360(math.atan2(v[1], v[0]) / dd2r - m.ayanamsa0), math.asin(v[2] / r) / dd2r, r);
+  }
+
   /// (lon, lat, dist) on the plane, measured from the mode's zero point:
   /// the vernal point of the mode's epoch on the plane, plus its ayanamsa
   /// there (fixed by black-box comparison with SE's output).
@@ -180,7 +204,7 @@ class VjEphemeris implements Ephemeris {
     final zero = _ssyZero ??= () {
       final (t0, a0) = switch (_sidMode) {
         14 => (aldebaranEpoch, _aldebaran0 ??= _aldebaranAyanamsa()),
-        _ => (epochModes[_sidMode]!.t0, epochModes[_sidMode]!.ayanamsa0),
+        _ => (_epochMode!.t0, _epochMode!.ayanamsa0),
       };
       return _ssyLongitude(_eclipticToIcrs(t0, 1, 0, false)) + a0;
     }();
@@ -222,15 +246,28 @@ class VjEphemeris implements Ephemeris {
       final om = 125.0445479 - 1934.1362891 * t + 0.0020754 * t * t + t * t * t / 467441 - t * t * t * t / 60616000;
       return (norm360(om + dpsi), 0.0, meanMoonDistanceAu);
     }
-    const c = Corrections(lightTime: false, deflection: false, aberration: false, frame: Frame.icrs);
-    const h = 0.0005;
-    final p0 = _reducer.vector(VjTarget.moon, jd, c);
-    final pm = _reducer.vector(VjTarget.moon, jd - h, c), pp = _reducer.vector(VjTarget.moon, jd + h, c);
-    final v = [for (var i = 0; i < 3; i++) (pp[i] - pm[i]) / (2 * h)];
+    final moon = _reducer.geocentricMoon(jd);
     final epj = julianEpoch(jd);
     final m = mxm(rx(ltpObliquity(epj)), ltpb(epj));
-    final hh = cross(mxv(m, p0), mxv(m, v));
-    return (norm360(math.atan2(hh[0], -hh[1]) * 180 / math.pi + dpsi), 0.0, mod(p0));
+    final hh = cross(mxv(m, moon.pos), mxv(m, moon.vel));
+    return (norm360(math.atan2(hh[0], -hh[1]) * 180 / math.pi + dpsi), 0.0, mod(moon.pos));
+  }
+
+  /// Mean lunar apogee (Lilith, body 12): the apogee of the mean lunar orbit,
+  /// from the ELP2000-85 mean elements (Chapront-Touzé & Chapront 1988, as
+  /// given by Meeus 1998): perigee longitude L′ − M′, plus 180°, on the orbit
+  /// inclined [meanLunarInclination] to the ecliptic at the mean node, then
+  /// projected onto the ecliptic. Distance: the mean apogee distance a(1 + e).
+  /// + Δψ when nutation applies.
+  static (double, double, double) _meanApogee(double jd, bool withNutation) {
+    final t = (jd - dj00) / djc, t2 = t * t, t3 = t2 * t, t4 = t3 * t;
+    final lp = 218.3164477 + 481267.88123421 * t - 0.0015786 * t2 + t3 / 538841 - t4 / 65194000;
+    final mp = 134.9633964 + 477198.8675055 * t + 0.0087414 * t2 + t3 / 69699 - t4 / 14712000;
+    final om = 125.0445479 - 1934.1362891 * t + 0.0020754 * t2 + t3 / 467441 - t4 / 60616000;
+    final u = (lp - mp + 180 - om) * dd2r, i = meanLunarInclination * dd2r;
+    final lon = om + math.atan2(math.sin(u) * math.cos(i), math.cos(u)) / dd2r;
+    final dpsi = withNutation ? nutation(jd).$1 / dd2r : 0.0;
+    return (norm360(lon + dpsi), math.asin(math.sin(u) * math.sin(i)) / dd2r, meanApogeeDistanceAu);
   }
 
   @override
@@ -254,10 +291,10 @@ class VjEphemeris implements Ephemeris {
       );
       final (obs, obsVel) = flags & SeFlag.topoctr != 0 ? _observer(jd) : (null, null);
       final equatorial = flags & SeFlag.equatorial != 0;
-      if (sidereal && _ssy && !equatorial) {
+      if (sidereal && _projected && !equatorial) {
         final icrsC = Corrections(
             lightTime: false, deflection: c.deflection, aberration: c.aberration, frame: Frame.icrs);
-        return _onSsyPlane(_reducer.starVector(s.barycentric(jd), jd, icrsC, observer: obs, observerVel: obsVel));
+        return _onPlane(_reducer.starVector(s.barycentric(jd), jd, icrsC, observer: obs, observerVel: obsVel));
       }
       final v = _reducer.starVector(s.barycentric(jd), jd, c, observer: obs, observerVel: obsVel);
       final r = mod(v);
@@ -308,33 +345,55 @@ class VjEphemeris implements Ephemeris {
   int _sidMode = 0;
   double? _aldebaran0;
 
+  /// The user-defined mode's epoch and value ([userSidMode]).
+  EpochAyanamsa? _userMode;
+
   /// Solar-system (invariable) plane option bit (SE_SIDBIT_SSY_PLANE).
   static const int ssyPlaneBit = 0x200;
+
+  /// User-defined mode option bit (SE_SIDBIT_USER_UT): `t0` is UT, not TT.
+  static const int userUtBit = 0x400;
   bool _ssy = false;
   double? _ssyZero;
+
+  /// Modes on which [ssyPlaneBit] acts. As in Swiss Ephemeris the others
+  /// ignore it: J2000, J1900 and B1950 keep their epoch's ecliptic, and the
+  /// star-anchored and Galactic Centre modes have no epoch to start from.
+  static const Set<int> _ssyModes = {0, 1, 2, 3, 4, 5, 6, 7, 8, 14, 15, 16, 255};
 
   @override
   void setSidMode(int mode, {double t0 = 0, double ayanT0 = 0}) {
     final bits = mode & ~0xff, base = mode & 0xff;
-    if (bits & ~ssyPlaneBit != 0) {
-      throw EphemerisException('sidereal option bits 0x${(bits & ~ssyPlaneBit).toRadixString(16)} are not supported');
+    final allowedBits = base == userSidMode ? ssyPlaneBit | userUtBit : ssyPlaneBit;
+    if (bits & ~allowedBits != 0) {
+      throw EphemerisException('sidereal option bits 0x${(bits & ~allowedBits).toRadixString(16)} are not supported');
     }
-    if (!epochModes.containsKey(base) && base != 14 && base != 17) {
+    if (!epochModes.containsKey(base) && !starModes.containsKey(base) && base != 14 && base != 17 && base != userSidMode) {
       throw EphemerisException('sidereal mode $base is not supported');
     }
-    if (bits != 0 && base == 17) {
-      throw const EphemerisException('the solar-system plane needs an epoch-defined ayanamsa');
+    final ssy = bits & ssyPlaneBit != 0 && _ssyModes.contains(base);
+    if (base == userSidMode) {
+      _userMode = EpochAyanamsa(bits & userUtBit != 0 ? t0 + deltaT(t0) : t0, ayanT0);
     }
-    if (base != _sidMode || (bits != 0) != _ssy) _ssyZero = null;
+    _ssyZero = null;
     _sidMode = base;
-    _ssy = bits != 0;
+    _ssy = ssy;
   }
+
+  /// The epoch-defined mode in use (the user's for [userSidMode]), or null.
+  EpochAyanamsa? get _epochMode => _sidMode == userSidMode ? _userMode : epochModes[_sidMode];
 
   /// The mean ayanamsa (no nutation), as sidereal positions use it.
   @override
   double getAyanamsa(double jdEt) {
-    final m = epochModes[_sidMode];
+    final m = _epochMode;
     if (m != null) return norm360(m.at(jdEt));
+    final star = starModes[_sidMode];
+    if (star != null) {
+      // Apparent place on the mean ecliptic of date (flags without SIDEREAL,
+      // so this does not come back here).
+      return norm360(fixstar(star.star, jdEt, SeFlag.swieph | SeFlag.noNut).longitude - star.target);
+    }
     if (_sidMode == 14) {
       final a0 = _aldebaran0 ??= _aldebaranAyanamsa();
       return norm360(a0 + precessionOnEclipticOf(aldebaranEpoch, jdEt));
@@ -403,6 +462,12 @@ class VjEphemeris implements Ephemeris {
     final (gast, eps) = _gastAndEps(jdUt);
     final h = computeHouses(norm360(gast + lonEast), lat, eps, hsys);
     return HousesResult(h.cusps, h.ascmc);
+  }
+
+  @override
+  double housePos(double jdUt, double lat, double lonEast, String hsys, double bodyLon, double bodyLat) {
+    final (gast, eps) = _gastAndEps(jdUt);
+    return computeHousePos(norm360(gast + lonEast), lat, eps, hsys, bodyLon, bodyLat);
   }
 
   /// Standard refraction (degrees) for a true altitude: Saemundsson (1986);

@@ -34,7 +34,16 @@ abstract final class SeConst {
   static const int appToTrue = 1;
   static const int sidmFagan = 0;
   static const int sidmLahiri = 1;
+  static const int sidmJ2000 = 18;
+  static const int sidmJ1900 = 19;
+  static const int sidmB1950 = 20;
+  static const int sidmTrueCitra = 27;
+  static const int sidmTrueRevati = 28;
+  static const int sidmTruePushya = 29;
+  static const int sidmTrueMula = 35;
+  static const int sidmUser = 255;
   static const int sidbitSsyPlane = 0x200;
+  static const int sidbitUserUt = 0x400;
   static const int sunBody = 0;
 }
 
@@ -106,6 +115,13 @@ abstract interface class Ephemeris {
 
   /// `swe_houses` (tropical). [geo] longitude is east-positive.
   HousesResult houses(double jdUt, double lat, double lonEast, String hsys);
+
+  /// `swe_house_pos`: where a point (tropical ecliptic longitude and
+  /// latitude of date) stands in the houses, 1 ≤ p < 13; 4.5 is the middle
+  /// of house 4. Throws [ArgumentError] where the system has no answer: a
+  /// point that never rises or sets, in Placidus, Koch or Polich-Page (and
+  /// some others in Koch at high latitudes).
+  double housePos(double jdUt, double lat, double lonEast, String hsys, double bodyLon, double bodyLat);
 
   /// `swe_rise_trans`. Returns null when the body does not rise or set
   /// (circumpolar).
