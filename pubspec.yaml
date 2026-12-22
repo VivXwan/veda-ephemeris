@@ -1,6 +1,7 @@
 name: veda_ephemeris
 description: "A pure-Dart astronomical ephemeris: JPL DE442/DE441 data re-fitted into compact packs, with IAU/IERS reductions (ERFA ports), fixed stars, houses, rise/set, ΔT and sidereal (ayanamsa) modes. 13,141 BCE – AD 17,139."
 publish_to: 'none'
+repository: https://github.com/VivXwan/veda-ephemeris
 version: 0.1.0
 
 environment:

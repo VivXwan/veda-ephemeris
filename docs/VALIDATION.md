@@ -1,7 +1,7 @@
 # Validation
 
-How this ephemeris was checked. The comparison tests themselves live with the app it was written
-for (they need Swiss Ephemeris, which this package deliberately does not contain); the numbers
+How this ephemeris was checked. The comparison tests themselves are not in this repository (they
+need Swiss Ephemeris, which this package deliberately does not contain or depend on); the numbers
 below are their results.
 
 ## Against the JPL source data

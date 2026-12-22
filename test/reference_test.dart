@@ -93,6 +93,6 @@ void main() {
   });
 
   test('outside the loaded packs: a clear error', () {
-    expect(() => e.calc(2000000.0, 0, flags), throwsA(isA<EphemerisException>()));
+    expect(() => e.calc(2000000.0, 0, flags), throwsA(isA<VjeRangeError>()));
   });
 }

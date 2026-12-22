@@ -46,7 +46,7 @@ class VjEphemeris implements Ephemeris {
   GeoPos? _topo;
 
   @override
-  String get description => 'Veda Jyoti ephemeris (JPL DE442/DE441, IAU 2000A, Vondrák 2011)';
+  String get description => 'Veda Ephemeris (JPL DE442/DE441, IAU 2000A, Vondrák 2011)';
 
   // ---------------------------------------------------------------- calendar
 
@@ -101,7 +101,7 @@ class VjEphemeris implements Ephemeris {
   CalcResult calc(double jdEt, int body, int flags) {
     final unsupported = flags & ~_supportedFlags;
     if (unsupported != 0) throw EphemerisException('unsupported flags 0x${unsupported.toRadixString(16)}');
-    if (!store.covers(jdEt)) throw EphemerisException('no ephemeris data for JD $jdEt (download the pack)');
+    if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
     final p0 = _position(jdEt, body, flags);
     if (flags & SeFlag.speed == 0) return CalcResult([p0.$1, p0.$2, p0.$3, 0, 0, 0], flags);
     final h = body == 1 || body == 11 ? 0.0005 : 0.005;
@@ -241,7 +241,7 @@ class VjEphemeris implements Ephemeris {
     if (cat == null) throw const EphemerisException('no star catalogue loaded');
     final s = cat.find(star);
     if (s == null) throw EphemerisException('star "$star" not found');
-    if (!store.covers(jdEt)) throw EphemerisException('no ephemeris data for JD $jdEt (download the pack)');
+    if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
     (double, double, double) at(double jd) {
       final sidereal = flags & SeFlag.sidereal != 0;
       final geometric = flags & SeFlag.truePos != 0;

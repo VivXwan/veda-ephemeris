@@ -3,7 +3,7 @@ include: package:flutter_lints/flutter.yaml
 analyzer:
   language:
     # Catch silent int/double and dynamic mistakes: the engine must match
-    # the guide's §10 numbers to the printed precision.
+    # its reference values to the printed precision.
     strict-casts: true
     strict-inference: true
     strict-raw-types: true

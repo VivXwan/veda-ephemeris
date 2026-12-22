@@ -7,7 +7,7 @@
 /// precision Array File) for the container, SPK segment types 2 and 3
 /// (Chebyshev position, and position + velocity) for the data.
 ///
-/// Tool-side only: the app never ships these files.
+/// Tool-side only: the JPL files are read when building packs and never shipped.
 library;
 
 import 'dart:io';

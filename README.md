@@ -7,7 +7,8 @@ houses, sidereal time, rise/set, ΔT and sidereal (ayanamsa) modes, from **13,14
 
 - **Data:** NASA JPL's DE442 (1550–2650) and DE441 (outside) planetary and lunar ephemerides,
   re-fitted into compact Chebyshev "packs" (~600 KB per century, accurate to 0.0005″). The
-  complete set (300 packs, 178 MB) is in [`packs/`](packs/); a 3.6 MB modern subset is in
+  complete set (300 packs, 178 MB) is in [`packs/`](packs/) and attached to the
+  [`packs-v1` release](https://github.com/VivXwan/veda-ephemeris/releases/tag/packs-v1) for direct download; a 3.6 MB modern subset is in
   [`assets/vje/`](assets/vje/) for apps to bundle.
 - **Models:** IAU 2000A/B nutation, Vondrák 2011 long-term precession, IAU 2006 sidereal time,
   aberration and light deflection, all ported from ERFA (the BSD-licensed edition of IAU SOFA).
@@ -59,13 +60,17 @@ Details and every measured difference, with its cause: [docs/VALIDATION.md](docs
 
 ## Quick start
 
-Add the package (path or private git dependency):
+Add the package as a git dependency (it is not on pub.dev yet):
 
 ```yaml
 dependencies:
   veda_ephemeris:
-    git: <your private repo URL>
+    git: https://github.com/VivXwan/veda-ephemeris.git
 ```
+
+A git dependency fetches the whole repository, including the 178 MB `packs/` folder. To avoid
+that, copy `lib/` (with `LICENSE` and `NOTICE`) into your project, or use a path dependency on a
+local clone.
 
 Load the packs and the star catalogue, then calculate. The library takes **bytes**, so the app
 decides where they come from (Flutter asset bundle, downloaded files, …):
@@ -167,7 +172,8 @@ Semantics worth knowing (they match the Swiss Ephemeris API's behaviour):
 - `equatorial` output ignores `sidereal`: RA/Dec on the mean equator of date.
 - The mean node includes nutation unless `noNut`; the true node is osculating.
 - `riseTrans` honours `truePos` (Swiss Ephemeris 2.10 ignores it there; 2.02 honoured it).
-- Errors (no pack for a date, unknown star, unsupported flag) throw `EphemerisException`.
+- A moment that no loaded pack covers throws `VjeRangeError` (its `jdTdb` says which pack to
+  load). Other errors (unknown star, unsupported flag or body) throw `EphemerisException`.
 
 ### Lower level
 
@@ -217,18 +223,31 @@ ayanamsa. This is used, for example, by the Jagannatha ayanamsa.
 | Folder | Packs | Span | Size | Meant for |
 |---|---|---|---|---|
 | [`packs/`](packs/) | all 300 | 13,141 BCE – AD 17,139 | 178 MB | the complete ephemeris; servers; download-on-demand sources |
+| [`assets/vje/`](assets/vje/) | 6 (copies of `packs/vje_m002` … `vje_p003`) | 1798–2403 | 3.6 MB | bundling inside an app |
 
 The set starts and ends about 60 years inside DE441's own limits (13,200 BCE – AD 17,191) so that
 every pack is a whole 36,864 days. Packs from 1697 to 2504 come from DE442; the two packs either
 side (1596–1697, 2504–2605) blend smoothly between DE441 and DE442, so the two JPL solutions join
 without a jump (they differ by up to ~30,000 km for Uranus there); all others come from DE441.
-| [`assets/vje/`](assets/vje/) | 6 (copies of `packs/vje_m002` … `vje_p003`) | 1798–2403 | 3.6 MB | bundling inside an app |
 
 [`packs/manifest.json`](packs/manifest.json) lists every pack's range, JPL source and SHA-256
 (`test/full_range_test.dart` checks them). Load any subset: a `VjeStore` picks the pack that
-covers each moment and throws a clear error outside them. A typical app bundles
-`assets/vje/` and downloads further packs from `packs/` (by manifest) when a user asks for an
-earlier or later date.
+covers each moment, and a moment outside them throws `VjeRangeError`. A typical app bundles
+`assets/vje/` and downloads further packs when a user asks for an earlier or later date.
+
+### Downloading packs
+
+Every pack and `manifest.json` are attached to the [`packs-v1` release](https://github.com/VivXwan/veda-ephemeris/releases/tag/packs-v1), one file each, at
+
+```
+https://github.com/VivXwan/veda-ephemeris/releases/download/packs-v1/<file>
+```
+
+for example `…/packs-v1/vje_m005.vje`. The links redirect to GitHub's download servers and support
+HTTP range requests, so interrupted downloads can resume. Check each file's SHA-256 against a copy
+of `manifest.json` that ships with your app, not one fetched alongside the packs, so a changed or
+damaged download is rejected. A release's files are never replaced: a new build of the packs gets
+a new release tag.
 
 ### Pack layout
 
@@ -241,7 +260,8 @@ come from DE441.
 
 ```
 header (36 bytes): "VJE1", u16 version = 1, u16 bodies, f64 start JD, f64 end JD (TDB),
-                   f64 EMRAT (Earth/Moon mass ratio), u16 source (441 or 442), u16 reserved
+                   f64 EMRAT (Earth/Moon mass ratio), u16 source (441 or 442),
+                   u16 flags (1 = blended with DE441 towards the pack's outer edge)
 per body (36 bytes): u16 body, u16 index stride, f64 segment days, f64 quantum (km),
                      u32 segments, u32 index offset, u32 data offset, u32 data length
 index: u32 byte offsets (within the body's data) of every stride-th segment
@@ -350,7 +370,7 @@ To refresh the observed part, re-run `tool/gen_deltat.py` with a new IERS `final
 | `lib/src/vj/deltat.dart`, `deltat_tables.dart` | ΔT model and data (generated) |
 | `assets/vje/` | Bundled packs, 1798–2403 |
 | `assets/stars/stars.csv` | 3,644 stars (Bayer/Flamsteed/IAU names) |
-| `packs/` | The complete set: 300 packs and `manifest.json` (range, source, SHA-256 of each) |
+| `packs/` | The complete set: 300 packs and `manifest.json` (range, source, SHA-256 of each); also on the `packs-v1` release |
 | `tool/` | `spk.dart` (JPL SPK/DAF reader), `fit.dart`, `build_vje.dart`, and the table generators |
 | `third_party/` | Licence notices of ERFA (BSD-3) and Skyfield (MIT) |
 | `docs/` | `DATA_SOURCES.md` (every input and its terms), `VALIDATION.md` (all checks and differences) |
@@ -373,8 +393,9 @@ flutter analyze
 - `test/tool/vje_test.dart`: rebuilds a pack and checks it against DE442 (runs only when
   `.ephe-src/jpl/de442.bsp` is present).
 
-The comparisons against Swiss Ephemeris (results in [docs/VALIDATION.md](docs/VALIDATION.md)) live
-with the app this was written for, because they need Swiss Ephemeris itself.
+The comparisons against Swiss Ephemeris (results in [docs/VALIDATION.md](docs/VALIDATION.md)) are
+not in this repository, because they need Swiss Ephemeris itself, which this project does not
+include or depend on.
 
 ---
 
