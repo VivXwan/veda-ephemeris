@@ -116,11 +116,10 @@ files into the app.)
 eph.setSidMode(SeConst.sidmLahiri);                       // traditional Lahiri
 final sun = eph.calc(et, 0, SeFlag.swieph | SeFlag.truePos | SeFlag.sidereal);
 
-// "True Lahiri / Chitrapaksha": Lahiri shifted so that Spica sits at exactly 180°.
-final spica = eph.fixstar(',alVir', et, SeFlag.swieph | SeFlag.truePos | SeFlag.sidereal);
-final corr = spica.longitude - 180;
-final ayanamsa = eph.getAyanamsa(et) + corr;              // 23°25′34.50″ here
-final sunTrueLahiri = sun.longitude - corr;
+// "True Lahiri / Chitrapaksha": Spica held at exactly 180°, here by its geometric place.
+eph.setStarSidMode(',alVir', 180, flags: SeFlag.swieph | SeFlag.truePos);
+final ayanamsa = eph.getAyanamsa(et);                     // 23°25′34.50″ here
+final sunTrueLahiri = eph.calc(et, 0, SeFlag.swieph | SeFlag.truePos | SeFlag.sidereal);
 ```
 
 ### Houses, Lagna and sidereal time
@@ -153,7 +152,11 @@ Everything is exported from `package:veda_ephemeris/veda_ephemeris.dart`.
 | `deltaT(jdUt)` | ΔT = TT − UT in days (see [ΔT](#δt)) |
 | `calc(jdEt, body, flags)` | Position: `values` = [lon/RA, lat/dec, distance AU, and their speeds per day] |
 | `fixstar(name, jdEt, flags)` | Fixed star, by name (`Spica`), designation (`,alVir`, `,67Vir`) or both (`Spica,alVir`) |
-| `setSidMode(mode)` / `getAyanamsa(jdEt)` | Sidereal mode, and its **mean** ayanamsa (no nutation) |
+| `setSidMode(mode)` / `getAyanamsa(jdEt, {nutation})` | Sidereal mode, and its **mean** ayanamsa (or, with `nutation: true`, from the true equinox) |
+| `setStarSidMode(star, target, {flags, ssyPlane})` | Sidereal mode that holds a star at a longitude |
+| `crossing(body, longitude, jdEt, flags, {backward})` | When a body next reaches (or last reached) a longitude |
+| `moonNodeCrossing(jdEt, flags, {backward})` | When and where the Moon crosses the ecliptic |
+| `AngleSearch.next(...)` / `AngleSearch.all(...)` | The same searches over any angle: elongations, sums of longitudes, … |
 | `houses(jdUt, lat, lonEast, hsys)` | Cusps 1–12 (`cusps[1..12]`) and `ascmc` = [Asc, MC, ARMC, vertex, equatorial ascendant, …] |
 | `housePos(jdUt, lat, lonEast, hsys, bodyLon, bodyLat)` | House position 1 ≤ p < 13 of a tropical ecliptic place (4.5 = middle of house 4). Placidus, Koch, Regiomontanus, Campanus, Polich–Page, Alcabitius and axial rotation use the body's latitude. Throws `ArgumentError` where the system has no answer near the poles |
 | `riseTrans(jdUt, body, flags, rsmi, geo, {pressure, temperature})` | Next rise / set / upper or lower transit after `jdUt`, or `null` (circumpolar) |
@@ -221,8 +224,10 @@ Semantics worth knowing (they match the Swiss Ephemeris API's behaviour):
 Each epoch mode is carried to other dates by the "traditional" algorithm: the vernal point's
 motion measured on the ecliptic of the mode's epoch (Vondrák 2011). The "True" modes hold the
 star's apparent place (aberration and light deflection, mean ecliptic of date) at its longitude,
-so they need the star catalogue. Other star-anchored ayanamsas (Rohini on Aldebaran, …) can be
-built on top as in the example above.
+so they need the star catalogue.
+`setStarSidMode(star, longitude, flags:, ssyPlane:)` does the same with any star and longitude, for
+the geometric, astrometric or topocentric star if the flags say so, and also on the solar-system
+plane. (Pass the flags used for the bodies: the apparent star swings up to 20″ through the year.)
 
 Option bit `SeConst.sidbitSsyPlane` (0x200): sidereal positions on the solar system's invariable
 plane (Souami & Souchay 2012), counted from the mode epoch's vernal point on that plane plus its
@@ -382,6 +387,7 @@ To refresh the observed part, re-run `tool/gen_deltat.py` with a new IERS `final
 | `lib/src/vj/reduce.dart` | Apparent places (light time, deflection, aberration, frames) |
 | `lib/src/vj/erfa.dart`, `erfa_tables.dart` | ERFA ports and their coefficient tables (generated) |
 | `lib/src/vj/houses.dart` | House systems |
+| `lib/src/crossings.dart` | Searches for the moment an angle reaches a value |
 | `lib/src/vj/stars.dart` | Star catalogue and space motion |
 | `lib/src/vj/ayanamsa_modes.dart` | Sidereal mode definitions |
 | `lib/src/vj/deltat.dart`, `deltat_tables.dart` | ΔT model and data (generated) |

@@ -125,6 +125,61 @@ void main() {
     });
   });
 
+  group('setStarSidMode', () {
+    double gap(double a, double b) {
+      final d = (a - b) % 360;
+      return d > 180 ? 360 - d : d;
+    }
+
+    test('without flags it is the True mode of that star', () {
+      e.setSidMode(SeConst.sidmTrueCitra);
+      final a = e.getAyanamsa(j2000), p = e.calc(j2000, 4, SeFlag.swieph | SeFlag.sidereal | SeFlag.speed).values;
+      e.setStarSidMode(',alVir', 180);
+      expect(e.getAyanamsa(j2000), a);
+      expect(e.calc(j2000, 4, SeFlag.swieph | SeFlag.sidereal | SeFlag.speed).values, p);
+    });
+
+    test('holds the star in the place the flags ask for, also on the plane', () {
+      e.setTopo((lon: 81.13, lat: 16.17, alt: 0));
+      for (final fl in [0, SeFlag.truePos, SeFlag.noAberr, SeFlag.noAberr | SeFlag.noGDefl, SeFlag.topoctr]) {
+        for (final plane in [false, true]) {
+          e.setStarSidMode(',alTau', 46.5, flags: SeFlag.swieph | fl, ssyPlane: plane);
+          for (final t in [2415020.5, j2000]) {
+            expect(gap(e.fixstar(',alTau', t, SeFlag.swieph | SeFlag.sidereal | fl).longitude, 46.5), lessThan(1e-9),
+                reason: '$fl $plane');
+          }
+        }
+      }
+      // The geometric and the apparent star are up to ~20″ apart.
+      e.setStarSidMode(',alVir', 180, flags: SeFlag.swieph | SeFlag.truePos);
+      final g = e.getAyanamsa(j2000);
+      e.setStarSidMode(',alVir', 180);
+      expect(gap(g, e.getAyanamsa(j2000)) * 3600, inInclusiveRange(1, 21));
+    });
+
+    test('a new place on Earth moves a topocentric star', () {
+      e.setStarSidMode(',alVir', 180, flags: SeFlag.swieph | SeFlag.topoctr);
+      e.setTopo((lon: 0, lat: 0, alt: 0));
+      final a = e.getAyanamsa(j2000);
+      e.setTopo((lon: 180, lat: 0, alt: 0));
+      expect(e.getAyanamsa(j2000), isNot(a));
+    });
+
+    test('setSidMode ends it; bad flags and unknown stars throw', () {
+      e.setStarSidMode(',alVir', 180);
+      e.setSidMode(3);
+      expect(e.getAyanamsa(2415020.0), closeTo(21.014210012518, 1e-9));
+      expect(() => e.setStarSidMode(',alVir', 180, flags: SeFlag.equatorial), throwsA(isA<EphemerisException>()));
+      e.setStarSidMode('no such star', 180);
+      expect(() => e.getAyanamsa(j2000), throwsA(isA<EphemerisException>()));
+    });
+  });
+
+  test('getAyanamsa with nutation', () {
+    e.setSidMode(SeConst.sidmJ2000);
+    expect(e.getAyanamsa(j2000, nutation: true) - 360, closeTo(-0.0038699, 1e-6)); // Swiss Ephemeris
+  });
+
   test('True modes need the star catalogue', () {
     final bare = VjEphemeris(bundledStore());
     bare.setSidMode(SeConst.sidmTrueCitra);

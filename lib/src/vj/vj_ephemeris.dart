@@ -15,6 +15,7 @@ import '../vje.dart';
 import 'ayanamsa_modes.dart';
 import 'deltat.dart' as dt;
 import 'erfa.dart';
+import 'erfa.dart' as erfa show nutation;
 import 'houses.dart';
 import 'reduce.dart';
 import 'stars.dart';
@@ -101,7 +102,10 @@ class VjEphemeris implements Ephemeris {
   // ------------------------------------------------------------- positions
 
   @override
-  void setTopo(GeoPos pos) => _topo = pos;
+  void setTopo(GeoPos pos) {
+    _topo = pos;
+    _anchorJd = null;
+  }
 
   static const int _supportedFlags = SeFlag.swieph | SeFlag.truePos | SeFlag.noNut | SeFlag.speed |
       SeFlag.noGDefl | SeFlag.noAberr | SeFlag.equatorial | SeFlag.topoctr | SeFlag.sidereal;
@@ -167,7 +171,7 @@ class VjEphemeris implements Ephemeris {
     }
     // Equatorial output ignores the sidereal zodiac (mean equator of date).
     if (!sidereal || equatorial) return p;
-    if (_projected) return _onPlane(_eclipticOfDateToIcrs(jd, p));
+    if (_projected) return _onPlane(jd, _eclipticOfDateToIcrs(jd, p));
     return (norm360(p.$1 - getAyanamsa(jd)), p.$2, p.$3);
   }
 
@@ -187,7 +191,11 @@ class VjEphemeris implements Ephemeris {
   /// Whether sidereal places are projected on a fixed plane.
   bool get _projected => _ssy || epochEclipticModes.contains(_sidMode);
 
-  (double, double, double) _onPlane(Vec3 icrs) => _ssy ? _onSsyPlane(icrs) : _onEpochEcliptic(icrs);
+  (double, double, double) _onPlane(double jd, Vec3 icrs) {
+    if (!_ssy) return _onEpochEcliptic(icrs);
+    final p = _onSsyPlane(icrs);
+    return _anchor == null ? p : (norm360(p.$1 - _anchorShift(jd)), p.$2, p.$3);
+  }
 
   /// (lon, lat, dist) on the mean ecliptic and equinox of the mode's epoch.
   (double, double, double) _onEpochEcliptic(Vec3 icrs) {
@@ -270,14 +278,33 @@ class VjEphemeris implements Ephemeris {
     return (norm360(lon + dpsi), math.asin(math.sin(u) * math.sin(i)) / dd2r, meanApogeeDistanceAu);
   }
 
+  Star _findStar(String star) {
+    final cat = stars;
+    if (cat == null) throw const EphemerisException('no star catalogue loaded');
+    return cat.find(star) ?? (throw EphemerisException('star "$star" not found'));
+  }
+
+  /// The star's place as an ICRS vector, with the corrections [flags] ask for.
+  Vec3 _starIcrs(Star s, double jd, int flags) {
+    final geometric = flags & SeFlag.truePos != 0;
+    final (obs, obsVel) = flags & SeFlag.topoctr != 0 ? _observer(jd) : (null, null);
+    return _reducer.starVector(
+        s.barycentric(jd),
+        jd,
+        Corrections(
+            lightTime: false,
+            deflection: !geometric && flags & SeFlag.noGDefl == 0,
+            aberration: !geometric && flags & SeFlag.noAberr == 0,
+            frame: Frame.icrs),
+        observer: obs,
+        observerVel: obsVel);
+  }
+
   @override
   CalcResult fixstar(String star, double jdEt, int flags) {
     final unsupported = flags & ~_supportedFlags;
     if (unsupported != 0) throw EphemerisException('unsupported flags 0x${unsupported.toRadixString(16)}');
-    final cat = stars;
-    if (cat == null) throw const EphemerisException('no star catalogue loaded');
-    final s = cat.find(star);
-    if (s == null) throw EphemerisException('star "$star" not found');
+    final s = _findStar(star);
     if (!store.covers(jdEt)) throw VjeRangeError(jdEt);
     (double, double, double) at(double jd) {
       final sidereal = flags & SeFlag.sidereal != 0;
@@ -292,9 +319,7 @@ class VjEphemeris implements Ephemeris {
       final (obs, obsVel) = flags & SeFlag.topoctr != 0 ? _observer(jd) : (null, null);
       final equatorial = flags & SeFlag.equatorial != 0;
       if (sidereal && _projected && !equatorial) {
-        final icrsC = Corrections(
-            lightTime: false, deflection: c.deflection, aberration: c.aberration, frame: Frame.icrs);
-        return _onPlane(_reducer.starVector(s.barycentric(jd), jd, icrsC, observer: obs, observerVel: obsVel));
+        return _onPlane(jd, _starIcrs(s, jd, flags));
       }
       final v = _reducer.starVector(s.barycentric(jd), jd, c, observer: obs, observerVel: obsVel);
       final r = mod(v);
@@ -378,22 +403,62 @@ class VjEphemeris implements Ephemeris {
     _ssyZero = null;
     _sidMode = base;
     _ssy = ssy;
+    final star = starModes[base];
+    _anchor = star == null ? null : (star: star.star, target: star.target, flags: SeFlag.swieph);
+    _anchorJd = null;
+  }
+
+  /// The star held in place by the sidereal mode, if it is of that kind.
+  ({String star, double target, int flags})? _anchor;
+
+  /// The last [_anchorShift] and its moment.
+  double? _anchorJd;
+  double _anchorLast = 0;
+
+  static const int _anchorFlags =
+      SeFlag.swieph | SeFlag.truePos | SeFlag.noNut | SeFlag.speed | SeFlag.noGDefl | SeFlag.noAberr | SeFlag.topoctr;
+
+  @override
+  void setStarSidMode(String star, double target, {int flags = SeFlag.swieph, bool ssyPlane = false}) {
+    final unsupported = flags & ~_anchorFlags;
+    if (unsupported != 0) throw EphemerisException('unsupported flags 0x${unsupported.toRadixString(16)}');
+    final a = (star: star, target: target, flags: (flags | SeFlag.noNut) & ~SeFlag.speed);
+    if (a == _anchor && ssyPlane == _ssy && _sidMode == 0) return;
+    _ssyZero = null;
+    _sidMode = 0;
+    _ssy = ssyPlane;
+    _anchor = a;
+    _anchorJd = null;
+  }
+
+  /// What the star asks for at [jd]: the ayanamsa itself, or on the
+  /// solar-system plane the shift from the Fagan/Bradley zero point.
+  double _anchorShift(double jd) {
+    if (_anchorJd == jd) return _anchorLast;
+    final a = _anchor!;
+    final double lon;
+    if (_ssy) {
+      if (!store.covers(jd)) throw VjeRangeError(jd);
+      lon = _onSsyPlane(_starIcrs(_findStar(a.star), jd, a.flags)).$1;
+    } else {
+      lon = fixstar(a.star, jd, a.flags | SeFlag.noNut).longitude;
+    }
+    _anchorJd = jd;
+    return _anchorLast = lon - a.target;
   }
 
   /// The epoch-defined mode in use (the user's for [userSidMode]), or null.
   EpochAyanamsa? get _epochMode => _sidMode == userSidMode ? _userMode : epochModes[_sidMode];
 
-  /// The mean ayanamsa (no nutation), as sidereal positions use it.
   @override
-  double getAyanamsa(double jdEt) {
+  double getAyanamsa(double jdEt, {bool nutation = false}) {
+    if (nutation) return norm360(getAyanamsa(jdEt) + erfa.nutation(jdEt).$1 / dd2r);
+    if (_anchor != null) {
+      final shift = _anchorShift(jdEt);
+      return norm360(_ssy ? _epochMode!.at(jdEt) + shift : shift);
+    }
     final m = _epochMode;
     if (m != null) return norm360(m.at(jdEt));
-    final star = starModes[_sidMode];
-    if (star != null) {
-      // Apparent place on the mean ecliptic of date (flags without SIDEREAL,
-      // so this does not come back here).
-      return norm360(fixstar(star.star, jdEt, SeFlag.swieph | SeFlag.noNut).longitude - star.target);
-    }
     if (_sidMode == 14) {
       final a0 = _aldebaran0 ??= _aldebaranAyanamsa();
       return norm360(a0 + precessionOnEclipticOf(aldebaranEpoch, jdEt));

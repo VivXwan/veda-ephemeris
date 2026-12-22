@@ -92,6 +92,12 @@ void main() {
     e.setSidMode(SeConst.sidmLahiri);
   });
 
+  test('setStarSidMode gives the same True Lahiri', () {
+    e.setStarSidMode(',alVir', 180, flags: SeFlag.swieph | SeFlag.truePos);
+    expect(e.getAyanamsa(et), closeTo(ayanamsa, 1e-10));
+    e.setSidMode(SeConst.sidmLahiri);
+  });
+
   test('equal-type houses and Sripati', () {
     final o = e.houses(ut, geo.lat, geo.lon, 'O');
     final asc = o.ascmc[0], mc = o.ascmc[1];

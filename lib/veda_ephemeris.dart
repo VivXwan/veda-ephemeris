@@ -5,6 +5,7 @@
 /// 17,139 with downloadable data packs.
 library;
 
+export 'src/crossings.dart';
 export 'src/ephemeris.dart';
 export 'src/vj/deltat.dart' show deltaTDays, deltaTSeconds;
 export 'src/vj/erfa.dart' show NutationModel, nutationModel;

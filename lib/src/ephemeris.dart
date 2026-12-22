@@ -109,7 +109,23 @@ abstract interface class Ephemeris {
 
   void setSidMode(int mode, {double t0 = 0, double ayanT0 = 0});
 
-  double getAyanamsa(double jdEt);
+  /// Sidereal mode that holds [star] (a catalogue name, e.g. `,alVir`) at
+  /// the sidereal longitude [target].
+  ///
+  /// [flags] say which place of the star is held: `truePos`, `noAberr`,
+  /// `noGDefl` and `topoctr` as for [fixstar] (nutation never counts). Give
+  /// the flags used for the bodies to treat star and bodies alike; with none
+  /// it is the apparent place, as in the True Citra family of modes.
+  ///
+  /// With [ssyPlane], star and bodies are both projected on the solar
+  /// system's invariable plane; [getAyanamsa] is then the Fagan/Bradley
+  /// value plus the star's distance from [target] in that mode.
+  void setStarSidMode(String star, double target, {int flags = SeFlag.swieph, bool ssyPlane = false});
+
+  /// The ayanamsa of the sidereal mode in use: the mean value, as sidereal
+  /// positions use it, or with [nutation] the value from the true equinox
+  /// (`swe_get_ayanamsa_ex`).
+  double getAyanamsa(double jdEt, {bool nutation = false});
 
   void setTopo(GeoPos pos);
 
