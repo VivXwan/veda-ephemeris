@@ -21,7 +21,7 @@ scales and sidereal (ayanamsa) modes, from **13,141 BCE to AD 17,139**
   It contains no Swiss Ephemeris code or data. How that API treats its flags was matched
   black-box, by comparing outputs.
 
-Status: complete and validated (see [docs/VALIDATION.md](docs/VALIDATION.md)); version 0.3.0;
+Status: complete and validated (see [docs/VALIDATION.md](docs/VALIDATION.md)); version 0.4.0;
 licensed under [Apache-2.0](#licensing). What came with each version: [Version history](#version-history).
 
 ---
@@ -58,7 +58,7 @@ licensed under [Apache-2.0](#licensing). What came with each version: [Version h
 | **Sidereal** | 47 predefined ayanamsas, a user-defined one, any star held at any longitude, projection on the solar system's plane |
 | **Houses** | 25 systems, cusp speeds, house positions, Gauquelin sectors, houses from a sidereal time |
 | **Orbits and phases** | Kepler elements, nodes and apsides, greatest and least distance; phase, elongation, disc, magnitude |
-| **Searches** | When any body reaches a longitude (seen from the Earth or the Sun), the Moon's node crossings, and any angle you can write as a function |
+| **Searches** | When any body reaches a longitude (seen from the Earth or the Sun), when it turns retrograde or direct, the Moon's node crossings, and any angle you can write as a function |
 | **Eclipses** | Solar and lunar eclipses and occultations of planets and stars, anywhere or at a place: kind, magnitude, contacts, path, Saros series |
 | **Horizon** | Rise, set, transits, twilights, refraction, raised horizons, azimuth and altitude |
 | **Visibility** | First and last sights of planets, stars and the Moon; limiting magnitude; Yallop's crescent criterion |
@@ -208,6 +208,10 @@ final ph = eph.phenomena(et, SeBody.venus, 0);                // ph.phase, ph.el
 ```dart
 final equinox = eph.crossingUt(SeBody.sun, 0, from, 0);       // Sun at 0° Aries: 2026-03-20 14:45:58 UT
 final node = eph.moonNodeCrossingUt(from, 0);                 // node.jdUt, node.ascending
+final turn = eph.stationUt(SeBody.mercury, from, 0);          // turn.jdUt, turn.longitude, turn.retrograde
+
+// Every entry of Saturn into a sign in ten years, retrograde ones too:
+final entries = eph.crossingsUt(SeBody.saturn, [for (var i = 0; i < 12; i++) 30.0 * i], from, from + 3653, 0);
 
 // Any angle of your own; here the next full Moon (Terrestrial Time in and out):
 double elongation(double jd) =>
@@ -280,8 +284,12 @@ Everything is exported from `package:veda_ephemeris/veda_ephemeris.dart`.
 | `setSidMode(mode)` / `getAyanamsa(jdEt, {nutation})` | Sidereal mode, and its **mean** ayanamsa (or, with `nutation: true`, from the true equinox) |
 | `setStarSidMode(star, target, {flags, ssyPlane})` | Sidereal mode that holds a star at a longitude |
 | `crossing(body, longitude, jdEt, flags, {backward})` | When a body next reaches (or last reached) a longitude |
+| `crossings(body, longitudes, from, to, flags)` | Every time it passes one of several longitudes in a period, and whether it was retrograde |
+| `station(body, jdEt, flags, {backward})` | When and where a body next stands still (or last did), and whether it turns retrograde or direct |
+| `stations(body, from, to, flags)` | Every station in a period |
 | `moonNodeCrossing(jdEt, flags, {backward})` | When and where the Moon crosses the ecliptic |
-| `AngleSearch.next(...)` / `AngleSearch.all(...)` | The same searches over any angle: elongations, sums of longitudes, … |
+| `AngleSearch.next(...)` / `nextOf(...)` / `all(...)` | The same searches over any angle (elongations, sums of longitudes, …) for one target, the first of several, or all in a period |
+| `SearchMotion.of(body, flags)` | The step and top speed those searches use for a body |
 | `houses(jdUt, lat, lonEast, hsys)` | Cusps 1–12 (`cusps[1..12]`) and `ascmc` = [Asc, MC, ARMC, vertex, equatorial ascendant, …] |
 | `housePos(jdUt, lat, lonEast, hsys, bodyLon, bodyLat)` | House position 1 ≤ p < 13 of a tropical ecliptic place (4.5 = middle of house 4). Placidus, Koch, Regiomontanus, Campanus, Polich–Page, Alcabitius and axial rotation use the body's latitude. Throws `ArgumentError` where the system has no answer near the poles |
 | `riseTrans(jdUt, body, flags, rsmi, geo, {pressure, temperature})` | Next rise / set / upper or lower transit after `jdUt`, or `null` (circumpolar) |
@@ -677,6 +685,12 @@ radii). Lunar eclipses use Danjon's enlargement of the shadow.
 **Heliacal events:** Schaefer's model of sky brightness, extinction and the eye; the Moon's crescent
 also by Yallop's criterion. Such predictions are good to a day or two at best: the air decides.
 
+**Crossings and stations:** a search samples the angle in steps short enough for the body, and splits a step
+where the motion turns back. A longitude reached just before a station and again just after it is therefore met
+twice, even when both fall in one step. Time in which the body, at its greatest speed, cannot reach the target is
+skipped. A station is the moment the longitude speed is zero, good to about a second for the planets. The true
+node turns several times a month, at times twice within minutes.
+
 **Rise/set:** an altitude-crossing search with horizontal parallax; upper limb, centre or lower limb;
 refraction (Saemundsson), a raised or dipped horizon, twilights, and stars.
 
@@ -778,6 +792,12 @@ include or depend on.
 ---
 
 ## Version history
+
+**0.4.0**: stations, and crossings that miss nothing
+- `station`, `stations` and `crossings`, also in UT; `AngleSearch.nextOf`; `SearchMotion`.
+- `AngleSearch` finds both crossings of a target around a turn, also inside one step. `all` gives its results in
+  time order throughout. `maxSpeed` and `slack` let a search skip time, `maxDays` limits it.
+- Fixed: `crossing` could miss a planet that turned within a day of the longitude.
 
 **0.3.0** (`53108d0`): calculation without data files
 - Formulas for the Sun, Moon and planets over the whole span of the packs: `FormulaUse`,

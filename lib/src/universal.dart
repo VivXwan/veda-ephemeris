@@ -39,6 +39,24 @@ extension UniversalTime on Ephemeris {
   double crossingUt(int body, double longitude, double jdUt, int flags, {bool backward = false}) =>
       ttToUt(crossing(body, longitude, _tt(jdUt), flags, backward: backward));
 
+  List<({double jdUt, double longitude, bool retrograde})> crossingsUt(
+          int body, Iterable<double> longitudes, double from, double to, int flags) =>
+      [
+        for (final c in crossings(body, longitudes, _tt(from), _tt(to), flags))
+          (jdUt: ttToUt(c.jdEt), longitude: c.longitude, retrograde: c.retrograde),
+      ];
+
+  ({double jdUt, double longitude, bool retrograde}) stationUt(int body, double jdUt, int flags,
+      {bool backward = false}) {
+    final s = station(body, _tt(jdUt), flags, backward: backward);
+    return (jdUt: ttToUt(s.jdEt), longitude: s.longitude, retrograde: s.retrograde);
+  }
+
+  List<({double jdUt, double longitude, bool retrograde})> stationsUt(int body, double from, double to, int flags) => [
+        for (final s in stations(body, _tt(from), _tt(to), flags))
+          (jdUt: ttToUt(s.jdEt), longitude: s.longitude, retrograde: s.retrograde),
+      ];
+
   double helioCrossingUt(int body, double longitude, double jdUt, int flags, {bool backward = false}) =>
       ttToUt(helioCrossing(body, longitude, _tt(jdUt), flags, backward: backward));
 
